@@ -1,15 +1,21 @@
-# GMAO intégrée au magasin de pièces de rechange
+# GMAO industrielle — maintenance et pièces de rechange
 
-Application de gestion de la maintenance (GMAO) reliée au magasin de pièces de rechange d'une usine.
-Objectif : réduire le temps d'arrêt des machines passé à attendre des pièces, sans stocker de pièces inutiles.
+Plateforme de **gestion de la maintenance assistée par ordinateur (GMAO)** pour un site industriel, qui relie la maintenance des équipements de production au magasin de pièces de rechange.
+
+## Le problème
+
+Quand une machine de production tombe en panne, chaque heure d'arrêt est de la production perdue. Une grande partie de ce temps est souvent passée à **attendre une pièce** : elle n'est pas en stock, ou elle a été commandée trop tard. À l'inverse, le magasin immobilise de l'argent dans des pièces qui ne servent jamais.
+
+Dans le scénario de démonstration, **93 % des 53 h d'arrêt** d'une pompe critique viennent de l'attente d'un seul roulement. L'application rend ce temps visible, puis ajuste le stock pour qu'il ne se reproduise pas.
 
 ## Fonctionnalités
 
-- Chaque panne crée un **ordre de travail** qui suit la réparation du début à la fin.
-- Les pièces nécessaires sont **réservées au magasin** dès que le technicien les demande.
-- Si une pièce manque, une **demande d'achat** est lancée automatiquement.
-- **Chaque mois**, les seuils de stock sont recalculés d'après la consommation réelle, et les pièces dormantes sont signalées.
-- Des **tableaux de bord** mesurent le temps d'arrêt, dont le temps perdu à attendre des pièces.
+- **Ordres de travail (OT)** : une panne déclarée crée l'OT, avec une priorité tirée de la **criticité** de l'équipement. Chaque étape est tracée (qui, quand), du diagnostic à la clôture.
+- **Stock de pièces de rechange** : réservation des pièces dès le diagnostic, sorties et retours, alerte au **point de commande**.
+- **Achats** : demande d'achat créée automatiquement (urgente si un OT est bloqué), validation, commande fournisseur, réception.
+- **Optimisation mensuelle du stock** (Spring Batch) : **classification ABC**, recalcul des seuils min/max d'après la consommation réelle et la criticité, détection des **pièces dormantes** (stock immobilisé).
+- **Indicateurs de performance** : temps d'arrêt décomposé (prise en charge, diagnostic, attente de pièce, réparation), **MTTR**, **MTBF**, taux de service, ruptures, valeur du stock.
+- **Quatre rôles** : technicien, responsable maintenance, magasinier, administrateur.
 
 ## Architecture
 
@@ -28,14 +34,6 @@ Microservices **Spring Boot / Spring Cloud** et interface **Angular**.
 ## Stack
 
 Java 21 · Spring Boot 3 · Spring Cloud · Spring Batch · PostgreSQL · Kafka · RabbitMQ · Keycloak · Angular · Docker
-
-## Équipe
-
-- Belcadi Oussama
-- Sbai Fahd
-- El Ouahabi Karim
-
-Projet de fin de module JEE – Spring Cloud – Angular.
 
 ## Licence
 
