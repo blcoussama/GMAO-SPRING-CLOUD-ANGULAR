@@ -1,0 +1,22 @@
+# Secrets (jamais dans le dépôt)
+.env
+.env.*
+!.env.example
+
+# Build Java / Maven
+target/
+
+# Front Angular
+node_modules/
+dist/
+.angular/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Journaux et fichiers système
+*.log
+.DS_Store
+Thumbs.db

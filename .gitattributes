@@ -1,0 +1,12 @@
+# Fins de ligne LF par défaut
+* text=auto eol=lf
+
+# Scripts Windows en CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Fichiers binaires
+*.png binary
+*.jpg binary
+*.ico binary
+*.jar binary
