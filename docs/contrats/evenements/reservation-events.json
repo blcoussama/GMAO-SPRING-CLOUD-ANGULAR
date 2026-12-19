@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/reservation-events.json",
+  "title": "Topic Kafka reservation-events",
+  "description": "Résultat des réservations de pièces d'un OT (ST-03, ST-04, ST-11). Producteur : stock-service. Consommateurs : maintenance-service (passage EN_ATTENTE_PIECE, autorisation du passage EN_REPARATION, messages « pièces prêtes » et « réservation transférée ») et analytics-service (nombre de demandes et de ruptures, taux de service réel, AN-04). Les événements décrivent l'état de l'OT entier : ReservationPartielle dès qu'au moins une réservation de l'OT a une quantité manquante après le changement ; ReservationComplete quand toutes ses réservations sont complètes après le changement. Pour un passage EN_ATTENTE_PIECE, Maintenance agit sur la réponse de POST /internal/reservations ou sur l'événement, selon ce qui arrive en premier ; le second est sans effet. Publication AFTER_COMMIT, consommateurs idempotents (eventId), DLT : reservation-events.DLT.",
+  "x-canal": {
+    "type": "kafka",
+    "topic": "reservation-events",
+    "cle": "otId (pour ReservationTransferee : otSourceId)",
+    "producteur": "stock-service",
+    "consommateurs": ["maintenance-service", "analytics-service"],
+    "topicErreurs": "reservation-events.DLT"
+  },
+  "type": "object",
+  "required": ["eventId", "type", "occurredAt", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "type": { "type": "string", "enum": ["ReservationPartielle", "ReservationComplete", "ReservationTransferee"] },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "source": { "const": "stock-service" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "ReservationPartielle" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ReservationPartielle" } } } },
+    { "if": { "properties": { "type": { "const": "ReservationComplete" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ReservationComplete" } } } },
+    { "if": { "properties": { "type": { "const": "ReservationTransferee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ReservationTransferee" } } } }
+  ],
+  "$defs": {
+    "Cause": {
+      "type": "string",
+      "enum": ["DEMANDE", "RECEPTION", "TRANSFERT", "CORRECTION_INVENTAIRE"],
+      "description": "Ce qui a changé les réservations : DEMANDE (demande de pièces de l'OT), RECEPTION (entrée en stock servie aux OT en attente), TRANSFERT, CORRECTION_INVENTAIRE (réservations réduites). Analytics ne compte demandes et ruptures que pour la cause DEMANDE."
+    },
+    "StatutReservation": { "type": "string", "enum": ["PARTIELLE", "COMPLETE", "SORTIE", "LIBEREE"] },
+    "LigneReservation": {
+      "type": "object",
+      "required": ["reservationId", "pieceId", "quantiteDemandee", "quantiteReservee", "quantiteManquante", "statut"],
+      "additionalProperties": false,
+      "properties": {
+        "reservationId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantiteDemandee": { "type": "integer", "minimum": 1 },
+        "quantiteReservee": { "type": "integer", "minimum": 0 },
+        "quantiteManquante": { "type": "integer", "minimum": 0, "description": "quantiteDemandee − quantiteReservee." },
+        "statut": { "$ref": "#/$defs/StatutReservation" }
+      }
+    },
+    "ReservationPartielle": {
+      "type": "object",
+      "description": "Au moins une pièce de l'OT manque après ce changement. Maintenance passe l'OT EN_ATTENTE_PIECE (y compris depuis EN_REPARATION) ; pour la cause CORRECTION_INVENTAIRE, elle prévient aussi les techniciens.",
+      "required": ["otId", "cause", "lignes"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "demandeId": { "type": ["string", "null"], "format": "uuid", "description": "Identifiant de la demande de pièces (cause DEMANDE) ; null pour les autres causes." },
+        "cause": { "$ref": "#/$defs/Cause" },
+        "lignes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/LigneReservation" }, "description": "Réservations touchées par ce changement (pour DEMANDE : toutes les lignes de la demande, complètes ou non)." }
+      }
+    },
+    "ReservationComplete": {
+      "type": "object",
+      "description": "Toutes les réservations de l'OT sont complètes après ce changement. Maintenance autorise le passage EN_REPARATION (le statut ne change pas seul) et prévient les techniciens : « pièces prêtes ».",
+      "required": ["otId", "cause", "lignes"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "demandeId": { "type": ["string", "null"], "format": "uuid" },
+        "cause": { "$ref": "#/$defs/Cause" },
+        "lignes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/LigneReservation" } }
+      }
+    },
+    "ReservationTransferee": {
+      "type": "object",
+      "description": "Le magasinier a déplacé une quantité réservée d'un OT vers un OT plus prioritaire (ST-04). Maintenance prévient les techniciens de l'OT source. Les changements d'état des deux OT sont publiés à part : ReservationPartielle (otId = source, cause TRANSFERT) si la source manque désormais d'une pièce, ReservationComplete (otId = cible, cause TRANSFERT) si la cible a toutes ses pièces.",
+      "required": ["pieceId", "quantite", "reservationSourceId", "otSourceId", "reservationCibleId", "otCibleId", "auteurId"],
+      "additionalProperties": false,
+      "properties": {
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantite": { "type": "integer", "minimum": 1 },
+        "reservationSourceId": { "type": "integer", "format": "int64" },
+        "otSourceId": { "type": "integer", "format": "int64" },
+        "reservationCibleId": { "type": "integer", "format": "int64" },
+        "otCibleId": { "type": "integer", "format": "int64" },
+        "auteurId": { "type": "string", "description": "Identifiant Keycloak du magasinier." }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "0a9e7f61-2c3d-4e5f-8a7b-9c0d1e2f3a4b",
+      "type": "ReservationPartielle",
+      "occurredAt": "2026-12-14T09:15:01Z",
+      "source": "stock-service",
+      "payload": {
+        "otId": 153,
+        "demandeId": "5b6c7d8e-9f01-4a2b-8c3d-4e5f6a7b8c9d",
+        "cause": "DEMANDE",
+        "lignes": [
+          { "reservationId": 901, "pieceId": 12, "quantiteDemandee": 2, "quantiteReservee": 1, "quantiteManquante": 1, "statut": "PARTIELLE" },
+          { "reservationId": 902, "pieceId": 15, "quantiteDemandee": 1, "quantiteReservee": 1, "quantiteManquante": 0, "statut": "COMPLETE" }
+        ]
+      }
+    }
+  ]
+}

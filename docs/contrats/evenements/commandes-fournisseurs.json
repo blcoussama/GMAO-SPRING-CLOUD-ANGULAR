@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/commandes-fournisseurs.json",
+  "title": "Exchange RabbitMQ commandes-fournisseurs",
+  "description": "Commande envoyée au fournisseur (AC-04). Producteur : achat-service, au moment où la commande est créée (statut ENVOYEE). Consommateur : le simulateur fournisseur, composant d'achat-service actif si gmao.simulateur-fournisseur.actif=true : il répond sur l'exchange commandes-confirmations après quelques secondes. File durable fournisseur.queue, liée à fournisseur.queue.dlq ; accusé de traitement après traitement réussi ; messageId déjà traité → ignoré.",
+  "x-canal": {
+    "type": "rabbitmq",
+    "exchange": "commandes-fournisseurs",
+    "typeExchange": "direct",
+    "cleRoutage": "commande.envoyee",
+    "file": "fournisseur.queue",
+    "fileRejet": "fournisseur.queue.dlq",
+    "producteur": "achat-service",
+    "consommateur": "simulateur fournisseur (achat-service)"
+  },
+  "type": "object",
+  "required": ["messageId", "occurredAt", "commandeId", "numero", "fournisseurId", "dateCommande", "lignes"],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": { "type": "string", "format": "uuid" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "commandeId": { "type": "integer", "format": "int64" },
+    "numero": { "type": "string", "examples": ["CMD-0042"] },
+    "fournisseurId": { "type": "integer", "format": "int64" },
+    "dateCommande": { "type": "string", "format": "date-time" },
+    "lignes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["pieceId", "quantite", "prixUnitaire", "delaiApproJours"],
+        "additionalProperties": false,
+        "properties": {
+          "pieceId": { "type": "integer", "format": "int64" },
+          "quantite": { "type": "integer", "minimum": 1 },
+          "prixUnitaire": { "type": "number", "minimum": 0 },
+          "delaiApproJours": { "type": "integer", "minimum": 0, "description": "Délai d'approvisionnement de la pièce (catalogue, ST-01), en jours. Le simulateur répond avec dateLivraisonPrevue = date du jour + le plus grand délai des lignes. Achat le reçoit de l'alerte (AlerteReappro) ou de la saisie de la demande manuelle et le garde sur la demande d'achat." }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "messageId": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+      "occurredAt": "2026-12-14T09:40:00Z",
+      "commandeId": 42,
+      "numero": "CMD-0042",
+      "fournisseurId": 3,
+      "dateCommande": "2026-12-14T09:40:00Z",
+      "lignes": [{ "pieceId": 12, "quantite": 4, "prixUnitaire": 80.00, "delaiApproJours": 2 }]
+    }
+  ]
+}

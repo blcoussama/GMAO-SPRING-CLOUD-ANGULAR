@@ -1,0 +1,619 @@
+openapi: 3.1.0
+info:
+  title: Achat Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Demandes d'achat, fournisseurs, commandes et réceptions (AC-01 à AC-08). Port 8084, base `achat_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur. Aucun chemin `/internal/**`.
+    - Jeton JWT Keycloak obligatoire ; `x-roles` = rôles acceptés. Lecture ouverte au responsable maintenance ; aucun accès pour le technicien.
+    - Erreurs : format `Erreur` ; listes paginées `{ content, page }` (`?page=`, `?size=`).
+    - Événements publiés sur `achat-events` (AC-08) : voir le schéma `evenements/achat-events.json`.
+
+    **États** — demande d'achat : CREEE → VALIDEE ou REJETEE → COMMANDEE ;
+    commande : ENVOYEE → CONFIRMEE → PARTIELLEMENT_RECUE → RECUE, ou ANNULEE avant la réception complète.
+
+    Les demandes d'achat créées depuis une alerte (`reappro-alertes`, AC-01) ne passent pas par l'API : une seule demande ouverte
+    (CREEE ou VALIDEE) par pièce ; une nouvelle alerte met à jour sa quantité et la rend urgente si elle vient d'un OT bloqué.
+servers:
+  - url: http://localhost:8080
+    description: Gateway
+security:
+  - jwt: []
+tags:
+  - name: DemandesAchat
+  - name: Fournisseurs
+  - name: Commandes
+
+paths:
+  /api/demandes-achat:
+    get:
+      tags: [DemandesAchat]
+      operationId: listerDemandesAchat
+      summary: Lister les demandes d'achat (urgentes en tête)
+      description: 'Tri : urgentes d''abord, puis date de création.'
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-01, AC-02]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: statut
+          in: query
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/StatutDA' }
+          style: form
+          explode: true
+        - name: urgente
+          in: query
+          schema: { type: boolean }
+        - name: pieceId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: fournisseurId
+          in: query
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Page de demandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageDemandeAchatDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    post:
+      tags: [DemandesAchat]
+      operationId: creerDemandeAchatManuelle
+      summary: Créer une demande d'achat à la main
+      description: |
+        Origine MANUELLE, statut CREEE, non urgente. Fournisseur, prix et délai sont repris de la fiche pièce par l'écran.
+        Publie `DemandeAchatOuverte` ; notifie le magasinier (`DEMANDE_ACHAT_CREEE`).
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-02]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DemandeAchatRequete' }
+      responses:
+        '201':
+          description: Demande créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeAchatDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`FOURNISSEUR_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`DEMANDE_ACHAT_DEJA_OUVERTE` : une demande CREEE ou VALIDEE existe déjà pour cette pièce ; `details.demandeAchatId`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/demandes-achat/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [DemandesAchat]
+      operationId: lireDemandeAchat
+      summary: Lire une demande d'achat
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-02]
+      responses:
+        '200':
+          description: La demande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeAchatDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/DemandeIntrouvable' }
+    patch:
+      tags: [DemandesAchat]
+      operationId: deciderDemandeAchat
+      summary: Valider, modifier ou rejeter une demande d'achat
+      description: |
+        Décision enregistrée avec son auteur et sa date.
+        - VALIDER (statut CREEE) : passe VALIDEE ; `quantite` facultative pour la modifier en même temps.
+        - MODIFIER (statut CREEE ou VALIDEE) : change la quantité.
+        - REJETER (statut CREEE) : passe REJETEE, `motifRejet` obligatoire ; publie `DemandeAchatRejetee`.
+        Un changement de quantité publie `DemandeAchatModifiee`.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-02]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionDemandeAchatRequete' }
+      responses:
+        '200':
+          description: Demande mise à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandeAchatDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `MOTIF_OBLIGATOIRE` (REJETER sans motif) ; `QUANTITE_OBLIGATOIRE` (MODIFIER sans quantité).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/DemandeIntrouvable' }
+        '409':
+          description: '`STATUT_DEMANDE_INCOMPATIBLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/fournisseurs:
+    get:
+      tags: [Fournisseurs]
+      operationId: listerFournisseurs
+      summary: Lister les fournisseurs
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-03]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: recherche
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Page de fournisseurs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageFournisseurDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    post:
+      tags: [Fournisseurs]
+      operationId: creerFournisseur
+      summary: Créer un fournisseur
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-03]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FournisseurRequete' }
+      responses:
+        '201':
+          description: Fournisseur créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FournisseurDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/fournisseurs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Fournisseurs]
+      operationId: lireFournisseur
+      summary: Fiche fournisseur
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-03]
+      responses:
+        '200':
+          description: Le fournisseur
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FournisseurDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/FournisseurIntrouvable' }
+    put:
+      tags: [Fournisseurs]
+      operationId: modifierFournisseur
+      summary: Modifier un fournisseur
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-03]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FournisseurRequete' }
+      responses:
+        '200':
+          description: Fournisseur modifié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FournisseurDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/FournisseurIntrouvable' }
+
+  /api/commandes:
+    get:
+      tags: [Commandes]
+      operationId: listerCommandes
+      summary: Lister les commandes (suivi des états et des retards)
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-04, AC-06]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: statut
+          in: query
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/StatutCommande' }
+          style: form
+          explode: true
+        - name: fournisseurId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: enRetard
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Page de commandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageCommandeDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    post:
+      tags: [Commandes]
+      operationId: passerCommande
+      summary: Passer une commande regroupant des demandes validées
+      description: |
+        Les demandes doivent être VALIDEE et adressées au même fournisseur. La commande est créée ENVOYEE, les demandes
+        passent COMMANDEE, une ligne par demande (quantité et prix de la demande). Publie `CommandeEnvoyee` (une par ligne) et envoie
+        la commande sur l'exchange RabbitMQ `commandes-fournisseurs`.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-04]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommandeRequete' }
+      responses:
+        '201':
+          description: Commande envoyée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/DemandeIntrouvable' }
+        '409':
+          description: '`STATUT_DEMANDE_INCOMPATIBLE` (demande pas VALIDEE) ; `FOURNISSEURS_DIFFERENTS`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/commandes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Commandes]
+      operationId: lireCommande
+      summary: Détail d'une commande (lignes, réceptions)
+      x-roles: [MAGASINIER, ADMIN, RESP_MAINTENANCE]
+      x-exigences: [AC-04, AC-05, AC-06]
+      responses:
+        '200':
+          description: La commande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/CommandeIntrouvable' }
+
+  /api/commandes/{id}/annulation:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Commandes]
+      operationId: annulerCommande
+      summary: Annuler une commande pas encore entièrement reçue
+      description: Statut ENVOYEE, CONFIRMEE ou PARTIELLEMENT_RECUE → ANNULEE. Publie `CommandeAnnulee` par ligne avec la quantité non reçue ; le Stock ne la compte plus en commande et revérifie l'alerte.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-07]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnulationCommandeRequete' }
+      responses:
+        '200':
+          description: Commande annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/CommandeIntrouvable' }
+        '409':
+          description: '`COMMANDE_NON_ANNULABLE` : commande RECUE ou déjà ANNULEE.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/commandes/{id}/receptions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Commandes]
+      operationId: enregistrerReception
+      summary: Enregistrer une réception totale ou partielle
+      description: |
+        Commande CONFIRMEE ou PARTIELLEMENT_RECUE. Chaque quantité reçue ≤ quantité encore attendue sur la ligne. La commande passe
+        RECUE si tout est reçu, sinon PARTIELLEMENT_RECUE. Publie `ReceptionEnregistree` par ligne reçue : le Stock fait l'entrée
+        et sert d'abord les OT en attente (ST-11).
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [AC-05]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReceptionRequete' }
+      responses:
+        '201':
+          description: Réception enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandeDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/CommandeIntrouvable' }
+        '409':
+          description: '`COMMANDE_NON_RECEPTIONNABLE` (statut) ; `PIECE_HORS_COMMANDE` ; `QUANTITE_RECUE_EXCESSIVE` : plus que la quantité attendue.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 20 }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    ValidationEchouee:
+      description: '`VALIDATION_ECHOUEE` : champ manquant ou invalide ; `details` donne le message de chaque champ.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    DemandeIntrouvable:
+      description: '`DEMANDE_ACHAT_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    FournisseurIntrouvable:
+      description: '`FOURNISSEUR_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    CommandeIntrouvable:
+      description: '`COMMANDE_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [409] }
+        code: { type: string, examples: [FOURNISSEURS_DIFFERENTS] }
+        message: { type: string, examples: ["Une commande ne regroupe que des demandes d'un même fournisseur."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+          description: Facultatif. VALIDATION_ECHOUEE → message par champ ; DEMANDE_ACHAT_DEJA_OUVERTE → { demandeAchatId }.
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    OrigineDA:
+      type: string
+      enum: [ALERTE, MANUELLE]
+    StatutDA:
+      type: string
+      enum: [CREEE, VALIDEE, REJETEE, COMMANDEE]
+    StatutCommande:
+      type: string
+      enum: [ENVOYEE, CONFIRMEE, PARTIELLEMENT_RECUE, RECUE, ANNULEE]
+
+    DemandeAchatRequete:
+      type: object
+      required: [pieceId, fournisseurId, quantite, prixUnitaire, delaiApproJours]
+      properties:
+        pieceId: { type: integer, format: int64 }
+        fournisseurId: { type: integer, format: int64 }
+        quantite: { type: integer, minimum: 1 }
+        prixUnitaire: { type: number, minimum: 0 }
+        delaiApproJours: { type: integer, minimum: 0 }
+
+    DemandeAchatDto:
+      type: object
+      required: [id, pieceId, fournisseurId, quantite, prixUnitaire, delaiApproJours, urgente, origine, statut, dateCreation]
+      properties:
+        id: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        fournisseurId: { type: integer, format: int64 }
+        otId: { type: [integer, 'null'], format: int64, description: 'OT bloqué à l''origine d''une demande urgente.' }
+        quantite: { type: integer, minimum: 1 }
+        prixUnitaire: { type: number, minimum: 0 }
+        delaiApproJours: { type: integer, minimum: 0 }
+        urgente: { type: boolean }
+        origine: { $ref: '#/components/schemas/OrigineDA' }
+        statut: { $ref: '#/components/schemas/StatutDA' }
+        motifRejet: { type: [string, 'null'] }
+        dateCreation: { type: string, format: date-time }
+        decideurId: { type: [string, 'null'], description: 'Auteur de la validation ou du rejet.' }
+        dateDecision: { type: [string, 'null'], format: date-time }
+        commandeId: { type: [integer, 'null'], format: int64 }
+
+    PageDemandeAchatDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/DemandeAchatDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    DecisionDemandeAchatRequete:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [VALIDER, MODIFIER, REJETER]
+        quantite: { type: [integer, 'null'], minimum: 1 }
+        motifRejet: { type: [string, 'null'], maxLength: 1000 }
+
+    FournisseurRequete:
+      type: object
+      required: [raisonSociale, email, delaiMoyen]
+      properties:
+        raisonSociale: { type: string, maxLength: 150 }
+        email: { type: string, format: email, description: 'Contact du fournisseur (données fictives).' }
+        delaiMoyen: { type: integer, minimum: 0, description: 'Délai moyen de livraison en jours.' }
+
+    FournisseurDto:
+      allOf:
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer, format: int64 }
+        - $ref: '#/components/schemas/FournisseurRequete'
+
+    PageFournisseurDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/FournisseurDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    CommandeRequete:
+      type: object
+      required: [demandeAchatIds]
+      properties:
+        demandeAchatIds:
+          type: array
+          minItems: 1
+          items: { type: integer, format: int64 }
+
+    AnnulationCommandeRequete:
+      type: object
+      properties:
+        motif: { type: [string, 'null'], maxLength: 1000 }
+
+    ReceptionRequete:
+      type: object
+      required: [lignes]
+      properties:
+        lignes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [pieceId, quantiteRecue]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              quantiteRecue: { type: integer, minimum: 1 }
+
+    LigneCommandeDto:
+      type: object
+      required: [pieceId, quantite, quantiteRecue, prixUnitaire, demandeAchatId]
+      properties:
+        pieceId: { type: integer, format: int64 }
+        quantite: { type: integer, minimum: 1 }
+        quantiteRecue: { type: integer, minimum: 0 }
+        prixUnitaire: { type: number, minimum: 0 }
+        demandeAchatId: { type: integer, format: int64 }
+
+    ReceptionDto:
+      type: object
+      required: [id, dateReception, auteurId, lignes]
+      properties:
+        id: { type: integer, format: int64 }
+        dateReception: { type: string, format: date-time }
+        auteurId: { type: string }
+        lignes:
+          type: array
+          items:
+            type: object
+            required: [pieceId, quantiteRecue]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              quantiteRecue: { type: integer, minimum: 1 }
+
+    CommandeDto:
+      type: object
+      required: [id, numero, fournisseurId, statut, dateCommande, enRetard, lignes, receptions]
+      properties:
+        id: { type: integer, format: int64 }
+        numero: { type: string, examples: [CMD-0042] }
+        fournisseurId: { type: integer, format: int64 }
+        statut: { $ref: '#/components/schemas/StatutCommande' }
+        dateCommande: { type: string, format: date-time }
+        dateLivraisonPrevue: { type: [string, 'null'], format: date, description: 'Connue après la confirmation du fournisseur.' }
+        enRetard: { type: boolean, description: 'Date de livraison prévue dépassée et commande ni RECUE ni ANNULEE.' }
+        motifAnnulation: { type: [string, 'null'] }
+        lignes:
+          type: array
+          items: { $ref: '#/components/schemas/LigneCommandeDto' }
+        receptions:
+          type: array
+          items: { $ref: '#/components/schemas/ReceptionDto' }
+
+    PageCommandeDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/CommandeDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }

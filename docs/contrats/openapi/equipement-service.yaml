@@ -1,0 +1,474 @@
+openapi: 3.1.0
+info:
+  title: Equipement Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Équipements, criticité, ateliers et nomenclatures (EQ-01 à EQ-07). Port 8081, base `equipement_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur, sans réécriture.
+    - Chemins `/internal/**` : appelés par OpenFeign d'un service à l'autre (nom Eureka `equipement-service`), jamais routés par la Gateway.
+    - Tous les appels portent un jeton JWT Keycloak (realm `gmao`). `x-roles` donne les rôles de realm acceptés (`@PreAuthorize`).
+    - Erreurs : format unique `Erreur` ; `code` métier en majuscules, `message` en français.
+    - Listes paginées : `?page=` (à partir de 0) et `?size=` (20 par défaut, 1000 au plus) ; réponse `{ content, page }`
+      (sérialisation `PagedModel` de Spring Data, `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)`).
+    - Horodatages : `Instant` UTC (ISO 8601, suffixe `Z`) ; dates : `LocalDate`.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (chemins /api/**)
+  - url: http://equipement-service:8081
+    description: Accès direct d'un service à l'autre (chemins /internal/**)
+security:
+  - jwt: []
+tags:
+  - name: Equipements
+  - name: Ateliers
+  - name: Nomenclature
+  - name: Interne
+
+paths:
+  /api/equipements:
+    get:
+      tags: [Equipements]
+      operationId: listerEquipements
+      summary: Lister les équipements
+      description: 'Utilisé aussi par Analytics (libellés et ateliers ; repli côté Analytics : dernières valeurs en cache).'
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN, SERVICE]
+      x-comptes-service: [gmao-analytics]
+      x-exigences: [EQ-01, EQ-02]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: statut
+          in: query
+          schema: { $ref: '#/components/schemas/StatutEquipement' }
+        - name: atelierId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: criticite
+          in: query
+          schema: { $ref: '#/components/schemas/Criticite' }
+        - name: recherche
+          in: query
+          description: Texte cherché dans le code et la désignation.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Page d'équipements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageEquipementDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+    post:
+      tags: [Equipements]
+      operationId: creerEquipement
+      summary: Créer un équipement
+      description: Statut initial EN_SERVICE. Criticité fixée par le responsable.
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [EQ-01, EQ-03]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EquipementRequete' }
+      responses:
+        '201':
+          description: Équipement créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EquipementDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`ATELIER_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`CODE_EQUIPEMENT_DEJA_UTILISE` : un autre équipement porte déjà ce code.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/equipements/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EquipementId'
+    get:
+      tags: [Equipements]
+      operationId: lireEquipement
+      summary: Lire un équipement
+      description: 'Appelé aussi par Maintenance au signalement d''une panne pour lire la criticité (priorité de l''OT ; repli côté Maintenance : priorité 2).'
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [EQ-01, EQ-07]
+      responses:
+        '200':
+          description: L'équipement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EquipementDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/EquipementIntrouvable' }
+    put:
+      tags: [Equipements]
+      operationId: modifierEquipement
+      summary: Modifier un équipement (dont sa criticité)
+      description: Un changement de criticité est pris en compte au calcul mensuel suivant. Le statut ne se modifie pas ici.
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [EQ-01, EQ-03]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EquipementRequete' }
+      responses:
+        '200':
+          description: Équipement modifié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EquipementDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`EQUIPEMENT_INTROUVABLE` ou `ATELIER_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`CODE_EQUIPEMENT_DEJA_UTILISE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/equipements/{id}/archivage:
+    parameters:
+      - $ref: '#/components/parameters/EquipementId'
+    patch:
+      tags: [Equipements]
+      operationId: archiverEquipement
+      summary: Archiver un équipement
+      description: |
+        Passe le statut à ARCHIVE. Refusé si l'équipement a un OT en cours : Equipement le sait grâce
+        au topic `ot-events` (OT créés et ni clôturés, ni annulés).
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [EQ-01]
+      responses:
+        '200':
+          description: Équipement archivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EquipementDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/EquipementIntrouvable' }
+        '409':
+          description: '`EQUIPEMENT_OT_EN_COURS` ; `EQUIPEMENT_ARCHIVE` : déjà archivé.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/equipements/{id}/pannes:
+    parameters:
+      - $ref: '#/components/parameters/EquipementId'
+    get:
+      tags: [Equipements]
+      operationId: historiquePannesEquipement
+      summary: Historique des pannes et des OT d'un équipement
+      description: |
+        Equipement appelle Maintenance (`GET /internal/pannes?equipementId=`, OpenFeign + Resilience4j).
+        Repli : `disponible = false`, liste vide et message « historique indisponible » (réponse 200).
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [EQ-06]
+      responses:
+        '200':
+          description: Historique (ou repli)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoriquePannesDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/EquipementIntrouvable' }
+
+  /api/equipements/{id}/nomenclature:
+    parameters:
+      - $ref: '#/components/parameters/EquipementId'
+    get:
+      tags: [Nomenclature]
+      operationId: lireNomenclature
+      summary: Lire la nomenclature d'un équipement
+      description: 'Appelé aussi par Maintenance pour proposer les pièces à la demande (repli côté Maintenance : nomenclature non proposée).'
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [EQ-04, EQ-07]
+      responses:
+        '200':
+          description: Lignes de nomenclature
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LigneNomenclatureDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/EquipementIntrouvable' }
+    post:
+      tags: [Nomenclature]
+      operationId: ajouterPieceNomenclature
+      summary: Ajouter une pièce du catalogue à la nomenclature
+      description: |
+        `pieceId` est une référence vers le Stock Service, non vérifiée ici (aucun appel Equipement → Stock prévu) :
+        l'écran choisit la pièce dans le catalogue. Pris en compte au calcul mensuel suivant.
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [EQ-04]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LigneNomenclatureRequete' }
+      responses:
+        '201':
+          description: Ligne ajoutée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LigneNomenclatureDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/EquipementIntrouvable' }
+        '409':
+          description: '`PIECE_DEJA_DANS_NOMENCLATURE` : la pièce y est déjà (modifier la quantité = retirer puis ajouter).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/equipements/{id}/nomenclature/{ligneId}:
+    parameters:
+      - $ref: '#/components/parameters/EquipementId'
+      - name: ligneId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    delete:
+      tags: [Nomenclature]
+      operationId: retirerPieceNomenclature
+      summary: Retirer une pièce de la nomenclature
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [EQ-04]
+      responses:
+        '204':
+          description: Ligne retirée
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`EQUIPEMENT_INTROUVABLE` ou `LIGNE_NOMENCLATURE_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ateliers:
+    get:
+      tags: [Ateliers]
+      operationId: listerAteliers
+      summary: Lister les ateliers (et leur site)
+      description: Liste courte, non paginée. Les ateliers viennent du jeu de données de démonstration.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [EQ-01, EQ-02]
+      responses:
+        '200':
+          description: Ateliers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AtelierDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /internal/nomenclatures:
+    get:
+      tags: [Interne]
+      operationId: criticitesPieces
+      summary: Criticité de chaque pièce présente dans une nomenclature
+      description: |
+        Appelé par Batch avec son jeton de service `gmao-batch`. Pour chaque pièce : la criticité **la plus grave**
+        des équipements dont la nomenclature la contient ; équipements archivés exclus. Les pièces absentes de la liste sont de criticité 3 : c'est Batch qui applique cette valeur. Repli côté Batch : calcul arrêté, anciens seuils conservés, administrateur prévenu.
+      x-roles: [ADMIN]
+      x-comptes-service: [gmao-batch]
+      x-appelants: [batch-service]
+      x-exigences: [EQ-07, BT-03, BT-04]
+      responses:
+        '200':
+          description: Criticité par pièce
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CriticitePieceDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 20 }
+    EquipementId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    ValidationEchouee:
+      description: '`VALIDATION_ECHOUEE` : champ manquant ou invalide ; `details` donne le message de chaque champ.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    EquipementIntrouvable:
+      description: '`EQUIPEMENT_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [409] }
+        code: { type: string, examples: [EQUIPEMENT_OT_EN_COURS] }
+        message: { type: string, examples: ["L'équipement a un OT en cours : il ne peut pas être archivé."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+          description: Facultatif. Pour VALIDATION_ECHOUEE, message par champ ; pour certaines erreurs métier, données utiles à l'écran.
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    Criticite:
+      type: integer
+      minimum: 1
+      maximum: 3
+      description: 1 = critique, 2 = importante, 3 = secondaire.
+
+    StatutEquipement:
+      type: string
+      enum: [EN_SERVICE, EN_PANNE, ARCHIVE]
+
+    AtelierDto:
+      type: object
+      required: [id, nom, site]
+      properties:
+        id: { type: integer, format: int64 }
+        nom: { type: string, examples: [Atelier de pompage] }
+        site: { type: string }
+
+    EquipementRequete:
+      type: object
+      required: [code, designation, atelierId, criticite]
+      properties:
+        code: { type: string, maxLength: 30, examples: [P-102] }
+        designation: { type: string, maxLength: 150, examples: [Pompe principale ligne 1] }
+        atelierId: { type: integer, format: int64 }
+        fabricant: { type: [string, 'null'], maxLength: 100 }
+        dateMiseEnService: { type: [string, 'null'], format: date }
+        criticite: { $ref: '#/components/schemas/Criticite' }
+
+    EquipementDto:
+      type: object
+      required: [id, code, designation, atelierId, atelierNom, site, criticite, statut]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        designation: { type: string }
+        atelierId: { type: integer, format: int64 }
+        atelierNom: { type: string }
+        site: { type: string }
+        fabricant: { type: [string, 'null'] }
+        dateMiseEnService: { type: [string, 'null'], format: date }
+        criticite: { $ref: '#/components/schemas/Criticite' }
+        statut: { $ref: '#/components/schemas/StatutEquipement' }
+
+    PageEquipementDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/EquipementDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    LigneNomenclatureRequete:
+      type: object
+      required: [pieceId, quantiteMontee]
+      properties:
+        pieceId: { type: integer, format: int64, description: 'Identifiant de la pièce dans le Stock Service.' }
+        quantiteMontee: { type: integer, minimum: 1 }
+
+    LigneNomenclatureDto:
+      type: object
+      required: [id, pieceId, quantiteMontee]
+      properties:
+        id: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        quantiteMontee: { type: integer, minimum: 1 }
+
+    CriticitePieceDto:
+      type: object
+      required: [pieceId, criticite, equipementIds]
+      properties:
+        pieceId: { type: integer, format: int64 }
+        criticite: { $ref: '#/components/schemas/Criticite' }
+        equipementIds:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Équipements non archivés dont la nomenclature contient la pièce.
+
+    PanneResumeDto:
+      type: object
+      required: [panneId, dateDeclaration, description, gravite, avecArret, otId, otNumero, otStatut]
+      properties:
+        panneId: { type: integer, format: int64 }
+        dateDeclaration: { type: string, format: date-time }
+        description: { type: string }
+        gravite: { type: string, enum: [FAIBLE, MOYENNE, ELEVEE] }
+        avecArret: { type: boolean }
+        otId: { type: integer, format: int64 }
+        otNumero: { type: string }
+        otStatut:
+          type: string
+          enum: [CREE, PLANIFIE, EN_DIAGNOSTIC, EN_ATTENTE_PIECE, EN_REPARATION, TERMINE, CLOTURE, ANNULE]
+        dateCloture: { type: [string, 'null'], format: date-time }
+
+    HistoriquePannesDto:
+      type: object
+      required: [disponible, pannes]
+      properties:
+        disponible: { type: boolean, description: 'false quand Maintenance ne répond pas (repli).' }
+        message: { type: [string, 'null'], examples: ["L'historique des pannes est momentanément indisponible."] }
+        pannes:
+          type: array
+          items: { $ref: '#/components/schemas/PanneResumeDto' }

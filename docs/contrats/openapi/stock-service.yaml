@@ -1,0 +1,829 @@
+openapi: 3.1.0
+info:
+  title: Stock Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Catalogue des pièces, stock, réservations, mouvements, seuils, pièces dormantes (ST-01 à ST-13). Port 8083, base `stock_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur.
+    - Chemins `/internal/**` : OpenFeign uniquement (nom Eureka `stock-service`), jamais routés par la Gateway.
+    - Jeton JWT Keycloak obligatoire ; `x-roles` = rôles acceptés ; `x-comptes-service` = clients de service Keycloak qui appellent sans utilisateur connecté.
+    - Erreurs : format `Erreur` ; listes paginées `{ content, page }` (`?page=`, `?size=`).
+
+    **Quantités d'une pièce** :
+    - disponible = stock physique − quantité réservée (non encore sortie) ; le stock physique n'est jamais négatif ;
+    - quantité en commande = demandes d'achat ouvertes + commandes non reçues (alimentée par `achat-events`, ST-10) ;
+    - quantité manquante = somme des quantités manquantes des réservations PARTIELLE ;
+    - condition d'alerte (ST-09) vérifiée après chaque réservation et chaque mouvement, après une annulation de commande
+      et après le calcul mensuel : disponible + en commande − manquante ≤ seuil min → `AlerteReappro` sur `reappro-alertes`.
+
+    Stock d'une pièce protégé par un verrou optimiste (`@Version`) : en cas de conflit, la transaction est relancée.
+
+    **Emplacements** (ST-02) : réservations et mouvements se font au niveau de la pièce ; chaque pièce reçoit un
+    emplacement initial à sa création ; la liste `emplacements` de la fiche est en lecture seule. Pas de suppression ni d'archivage
+    de pièce dans cette version.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (chemins /api/**)
+  - url: http://stock-service:8083
+    description: Accès direct d'un service à l'autre (chemins /internal/**)
+security:
+  - jwt: []
+tags:
+  - name: Pieces
+  - name: Reservations
+  - name: Mouvements
+  - name: Interne
+
+paths:
+  /api/pieces:
+    get:
+      tags: [Pieces]
+      operationId: listerPieces
+      summary: Consulter le catalogue et le stock, avec filtres
+      description: |
+        Utilisé aussi par Batch (prix, délais, verrous, dates de première entrée et de dernière sortie ; jeton `gmao-batch`)
+        et par Analytics (stock, prix, classes ABC, dormantes, AN-04 ; jeton `gmao-analytics`, repli : dernières valeurs en cache).
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN, SERVICE]
+      x-comptes-service: [gmao-batch, gmao-analytics]
+      x-exigences: [ST-01, ST-13]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: recherche
+          in: query
+          description: Texte cherché dans la référence et la désignation.
+          schema: { type: string }
+        - name: classeAbc
+          in: query
+          schema: { $ref: '#/components/schemas/ClasseAbc' }
+        - name: criticite
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3 }
+        - name: sousSeuilMin
+          in: query
+          description: Vrai → seulement les pièces dont le disponible est inférieur ou égal au seuil min.
+          schema: { type: boolean }
+        - name: etatDormance
+          in: query
+          schema: { $ref: '#/components/schemas/EtatDormance' }
+        - name: ids
+          in: query
+          description: Liste d'identifiants (paramètre répété), pour afficher les libellés des pièces citées par un autre service.
+          schema:
+            type: array
+            items: { type: integer, format: int64 }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: Page de pièces
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PagePieceDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+    post:
+      tags: [Pieces]
+      operationId: creerPiece
+      summary: Ajouter une pièce au catalogue
+      description: |
+        Valeurs initiales : criticité 3 (pièce dans aucune nomenclature), classe C (jamais consommée),
+        état ACTIVE, seuils saisis à la main, stock physique 0.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-01]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PieceCreationRequete' }
+      responses:
+        '201':
+          description: Pièce créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PieceDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '409':
+          description: '`REFERENCE_DEJA_UTILISEE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/pieces/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PieceId'
+    get:
+      tags: [Pieces]
+      operationId: lirePiece
+      summary: Fiche pièce (stock physique et disponible, seuils, verrouillage)
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [ST-01]
+      responses:
+        '200':
+          description: La pièce
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PieceDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/PieceIntrouvable' }
+    put:
+      tags: [Pieces]
+      operationId: modifierPiece
+      summary: Modifier une pièce du catalogue
+      description: Les seuils se modifient par `PUT /api/pieces/{id}/seuils` ; les quantités, seulement par des mouvements. Un changement de délai est pris en compte au calcul suivant.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-01]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PieceModificationRequete' }
+      responses:
+        '200':
+          description: Pièce modifiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PieceDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/PieceIntrouvable' }
+        '409':
+          description: '`REFERENCE_DEJA_UTILISEE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/pieces/{id}/seuils:
+    parameters:
+      - $ref: '#/components/parameters/PieceId'
+    put:
+      tags: [Pieces]
+      operationId: modifierSeuils
+      summary: Saisir les seuils à la main et les verrouiller
+      description: 'Une pièce verrouillée garde ses seuils au calcul mensuel, qui calcule quand même sa classe ABC. La condition d''alerte est aussi vérifiée juste après la saisie.'
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-08]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SeuilsRequete' }
+      responses:
+        '200':
+          description: Seuils enregistrés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PieceDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `SEUILS_INCOHERENTS` : seuil min supérieur au seuil max.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/PieceIntrouvable' }
+
+  /api/pieces/{id}/decision-dormance:
+    parameters:
+      - $ref: '#/components/parameters/PieceId'
+    post:
+      tags: [Pieces]
+      operationId: deciderPieceDormante
+      summary: Décider du sort d'une pièce dormante
+      description: |
+        Seulement pour une pièce DORMANTE ; une pièce STRATEGIQUE n'est pas proposée à la réduction. Décision enregistrée avec son auteur, sa date et un motif :
+        - CONSERVER : rien d'autre ;
+        - NE_PLUS_RACHETER : seuils mis à 0 et verrouillés ;
+        - RETOUR_FOURNISSEUR / MISE_AU_REBUT : mouvement du même type pour `quantite`, limité au disponible, publié sur `stock-mouvements`.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-06]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionDormanceRequete' }
+      responses:
+        '201':
+          description: Décision enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionDormanceDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `QUANTITE_OBLIGATOIRE` (RETOUR_FOURNISSEUR ou MISE_AU_REBUT sans quantité).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/PieceIntrouvable' }
+        '409':
+          description: '`PIECE_NON_DORMANTE` ; `STOCK_INSUFFISANT` : quantité supérieure au disponible.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/reservations:
+    get:
+      tags: [Reservations]
+      operationId: listerReservations
+      summary: Réservations (à préparer, ou d'un OT)
+      description: Tri par priorité d'OT (1 d'abord) puis date de demande.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [ST-03, ST-05]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: otId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: pieceId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: statut
+          in: query
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/StatutReservation' }
+          style: form
+          explode: true
+        - name: aPreparer
+          in: query
+          description: Vrai → réservations PARTIELLE ou COMPLETE avec une quantité réservée pas encore sortie.
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Page de réservations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageReservationDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /api/reservations/{id}/transfert:
+    parameters:
+      - $ref: '#/components/parameters/ReservationId'
+    post:
+      tags: [Reservations]
+      operationId: transfererReservation
+      summary: Transférer une quantité réservée vers un OT plus prioritaire
+      description: |
+        La réservation cible porte sur la même pièce, a une quantité manquante et un OT de priorité plus forte
+        (numéro plus petit) que la source. `quantite` ≤ réservé non sorti de la source et ≤ manquant de la cible.
+        Publie `ReservationTransferee`, puis `ReservationPartielle` pour la source si elle manque désormais d'une pièce,
+        et `ReservationComplete` pour la cible si toutes ses pièces sont réservées.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-04]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransfertRequete' }
+      responses:
+        '200':
+          description: Transfert fait
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransfertResultatDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`RESERVATION_INTROUVABLE` (source ou cible)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: |
+            `PIECES_DIFFERENTES` ; `TRANSFERT_NON_PRIORITAIRE` : l'OT cible n'est pas plus prioritaire ;
+            `QUANTITE_TRANSFERT_INVALIDE` ; `RESERVATION_NON_ACTIVE` : source ou cible SORTIE ou LIBEREE.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/reservations/{id}/sorties:
+    parameters:
+      - $ref: '#/components/parameters/ReservationId'
+    post:
+      tags: [Reservations]
+      operationId: sortirPieces
+      summary: Sortir des pièces pour l'OT de la réservation
+      description: |
+        Jusqu'à la quantité réservée non encore sortie : sans motif. Au-delà : motif obligatoire, et l'excédent ne dépasse
+        pas le disponible (jamais une pièce réservée pour un autre OT). Mouvement SORTIE_OT publié sur `stock-mouvements` ; condition d'alerte vérifiée.
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-05]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SortieRequete' }
+      responses:
+        '201':
+          description: Sortie enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReservationDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `MOTIF_OBLIGATOIRE` : sortie au-delà de la réservation sans motif.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`RESERVATION_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`STOCK_INSUFFISANT` : excédent supérieur au disponible ; `RESERVATION_NON_ACTIVE` : réservation LIBEREE.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/mouvements:
+    get:
+      tags: [Mouvements]
+      operationId: listerMouvements
+      summary: Historique des mouvements (fiche pièce, écran Mouvements)
+      description: Tri par date décroissante. Les mouvements ne sont jamais supprimés.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [ST-06, ST-12]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: pieceId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: otId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: type
+          in: query
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/TypeMouvement' }
+          style: form
+          explode: true
+        - name: debut
+          in: query
+          schema: { type: string, format: date }
+        - name: fin
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Page de mouvements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageMouvementDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+    post:
+      tags: [Mouvements]
+      operationId: enregistrerMouvement
+      summary: Retour, correction d'inventaire, retour fournisseur, mise au rebut
+      description: |
+        Motif obligatoire pour les quatre types.
+        - RETOUR : `otId` et `quantite` ; quantité ≤ sorties de cette pièce pour cet OT moins les retours déjà faits.
+        - CORRECTION_INVENTAIRE : `quantitePhysiqueComptee` (nouveau stock physique). S'il est inférieur au réservé, les réservations des OT
+          les moins prioritaires (3, puis 2, puis 1 ; à égalité la plus récente) sont réduites, `ReservationPartielle` (cause CORRECTION_INVENTAIRE)
+          est publié pour chaque OT touché.
+        - RETOUR_FOURNISSEUR, MISE_AU_REBUT : `quantite` ≤ disponible.
+        ENTREE (réception d'une commande) et SORTIE_OT (sortie sur réservation) ne passent pas par ici. Chaque mouvement est publié
+        sur `stock-mouvements` (ST-12) et la condition d'alerte est vérifiée (ST-09).
+      x-roles: [MAGASINIER, ADMIN]
+      x-exigences: [ST-06, ST-09, ST-12]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MouvementRequete' }
+      responses:
+        '201':
+          description: Mouvement enregistré
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MouvementDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` (champ requis par le type manquant, motif vide) ; `TYPE_MOUVEMENT_INTERDIT` (ENTREE, SORTIE_OT).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/PieceIntrouvable' }
+        '409':
+          description: '`STOCK_INSUFFISANT` (retour fournisseur, rebut) ; `RETOUR_SUPERIEUR_AUX_SORTIES` (retour).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /internal/reservations:
+    post:
+      tags: [Interne]
+      operationId: reserverPieces
+      summary: Réserver les pièces d'un OT
+      description: |
+        Appelé par Maintenance (OpenFeign + Resilience4j) avec le jeton de l'utilisateur, ou le jeton `gmao-maintenance` pour une relance planifiée.
+        - Par ligne : réserve min(demandé, disponible) ; le reste est manquant → réservation PARTIELLE.
+        - **Idempotent** : un `demandeId` déjà traité renvoie le même résultat sans rien réserver de plus.
+        - Effets : `ReservationPartielle` ou `ReservationComplete` (cause DEMANDE) sur `reservation-events` ; notification
+          `PIECES_A_PREPARER` au magasinier si une quantité a été réservée ; condition d'alerte vérifiée par pièce
+          (alerte urgente avec otId si la ligne est partielle).
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN, SERVICE]
+      x-comptes-service: [gmao-maintenance]
+      x-appelants: [maintenance-service]
+      x-exigences: [ST-03, ST-09]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReservationDemandeRequete' }
+      responses:
+        '200':
+          description: Résultat de la réservation (complète ou partielle)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReservationResultatDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404':
+          description: '`PIECE_INTROUVABLE` (aucune ligne réservée)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /internal/pieces/parametres:
+    put:
+      tags: [Interne]
+      operationId: enregistrerParametresCalcul
+      summary: Enregistrer les résultats du calcul mensuel
+      description: |
+        Appelé une seule fois par Batch, à la fin d'un calcul où les trois jobs ont réussi, jeton `gmao-batch` (rôle ADMIN).
+        Écrit classe ABC, criticité, état de dormance et seuils. Seuils absents (moins de 3 mois d'historique) ou pièce
+        verrouillée : seuils inchangés. Ensuite, condition d'alerte vérifiée pour toutes les pièces.
+        Tout ou rien : en cas d'erreur, aucune pièce n'est modifiée (anciens seuils conservés).
+      x-roles: [ADMIN]
+      x-comptes-service: [gmao-batch]
+      x-appelants: [batch-service]
+      x-exigences: [ST-08, ST-09, BT-06]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParametresCalculRequete' }
+      responses:
+        '200':
+          description: Résultats enregistrés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ParametresCalculResultatDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`PIECE_INTROUVABLE` (rien n''est enregistré)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 20 }
+    PieceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    ReservationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    ValidationEchouee:
+      description: '`VALIDATION_ECHOUEE` : champ manquant ou invalide ; `details` donne le message de chaque champ.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    PieceIntrouvable:
+      description: '`PIECE_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [409] }
+        code: { type: string, examples: [STOCK_INSUFFISANT] }
+        message: { type: string, examples: ["Stock disponible insuffisant : 1 roulement disponible, 2 demandés hors réservation."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+          description: Facultatif. VALIDATION_ECHOUEE → message par champ.
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    ClasseAbc:
+      type: string
+      enum: [A, B, C]
+    EtatDormance:
+      type: string
+      enum: [ACTIVE, ROTATION_LENTE, DORMANTE, STRATEGIQUE]
+    TypeMouvement:
+      type: string
+      enum: [ENTREE, SORTIE_OT, RETOUR, CORRECTION_INVENTAIRE, RETOUR_FOURNISSEUR, MISE_AU_REBUT]
+    StatutReservation:
+      type: string
+      enum: [PARTIELLE, COMPLETE, SORTIE, LIBEREE]
+      description: PARTIELLE = il manque une quantité ; COMPLETE = tout est réservé ; SORTIE = tout le réservé est sorti ; LIBEREE = libérée à la clôture ou à l'annulation de l'OT.
+    TypeDecision:
+      type: string
+      enum: [CONSERVER, NE_PLUS_RACHETER, RETOUR_FOURNISSEUR, MISE_AU_REBUT]
+
+    EmplacementStockDto:
+      type: object
+      required: [stockId, emplacement, quantitePhysique, quantiteReservee]
+      description: Une ligne de stock par emplacement (modèle Stock, ST-02).
+      properties:
+        stockId: { type: integer, format: int64 }
+        emplacement: { type: string, examples: [A-03-2] }
+        quantitePhysique: { type: integer, minimum: 0 }
+        quantiteReservee: { type: integer, minimum: 0 }
+
+    PieceDto:
+      type: object
+      required:
+        [id, reference, designation, unite, prixUnitaire, fournisseurId, delaiAppro, classeAbc, criticite, stockMin, stockMax,
+         seuilsVerrouilles, etatDormance, quantitePhysique, quantiteReservee, quantiteDisponible, quantiteEnCommande,
+         quantiteManquante, sousSeuilMin, valeurStock, emplacements]
+      properties:
+        id: { type: integer, format: int64 }
+        reference: { type: string, examples: [ROUL-6205] }
+        designation: { type: string, examples: [Roulement à billes 6205] }
+        unite: { type: string, examples: [pièce] }
+        prixUnitaire: { type: number, minimum: 0, description: 'En DH.' }
+        fournisseurId: { type: integer, format: int64, description: 'Fournisseur principal (Achat Service).' }
+        delaiAppro: { type: integer, minimum: 0, description: 'Délai d''approvisionnement en jours.' }
+        classeAbc: { $ref: '#/components/schemas/ClasseAbc' }
+        criticite: { type: integer, minimum: 1, maximum: 3 }
+        stockMin: { type: integer, minimum: 0 }
+        stockMax: { type: integer, minimum: 0 }
+        seuilsVerrouilles: { type: boolean }
+        etatDormance: { $ref: '#/components/schemas/EtatDormance' }
+        quantitePhysique: { type: integer, minimum: 0 }
+        quantiteReservee: { type: integer, minimum: 0 }
+        quantiteDisponible: { type: integer, minimum: 0 }
+        quantiteEnCommande: { type: integer, minimum: 0 }
+        quantiteManquante: { type: integer, minimum: 0 }
+        sousSeuilMin: { type: boolean }
+        valeurStock: { type: number, minimum: 0, description: 'quantitePhysique × prixUnitaire.' }
+        datePremiereEntree: { type: [string, 'null'], format: date-time, description: 'Pour la dormance (au magasin depuis au moins 12 mois).' }
+        dateDerniereSortieOt: { type: [string, 'null'], format: date-time, description: 'Pour la dormance (aucune sortie pour OT depuis 12 mois).' }
+        emplacements:
+          type: array
+          items: { $ref: '#/components/schemas/EmplacementStockDto' }
+
+    PagePieceDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/PieceDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    PieceModificationRequete:
+      type: object
+      required: [reference, designation, unite, prixUnitaire, fournisseurId, delaiAppro]
+      properties:
+        reference: { type: string, maxLength: 50 }
+        designation: { type: string, maxLength: 200 }
+        unite: { type: string, maxLength: 20 }
+        prixUnitaire: { type: number, minimum: 0 }
+        fournisseurId: { type: integer, format: int64 }
+        delaiAppro: { type: integer, minimum: 0 }
+
+    PieceCreationRequete:
+      allOf:
+        - $ref: '#/components/schemas/PieceModificationRequete'
+        - type: object
+          required: [stockMin, stockMax, emplacement]
+          properties:
+            stockMin: { type: integer, minimum: 0 }
+            stockMax: { type: integer, minimum: 0 }
+            emplacement: { type: string, maxLength: 30, description: 'Emplacement de rangement initial.' }
+
+    SeuilsRequete:
+      type: object
+      required: [stockMin, stockMax, verrouilles]
+      properties:
+        stockMin: { type: integer, minimum: 0 }
+        stockMax: { type: integer, minimum: 0 }
+        verrouilles: { type: boolean }
+
+    DecisionDormanceRequete:
+      type: object
+      required: [decision, motif]
+      properties:
+        decision: { $ref: '#/components/schemas/TypeDecision' }
+        motif: { type: string, minLength: 1, maxLength: 1000 }
+        quantite: { type: [integer, 'null'], minimum: 1, description: 'Obligatoire pour RETOUR_FOURNISSEUR et MISE_AU_REBUT.' }
+
+    DecisionDormanceDto:
+      type: object
+      required: [id, pieceId, decision, motif, auteurId, date]
+      properties:
+        id: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        decision: { $ref: '#/components/schemas/TypeDecision' }
+        motif: { type: string }
+        auteurId: { type: string }
+        date: { type: string, format: date-time }
+        mouvementId: { type: [integer, 'null'], format: int64, description: 'Mouvement créé (RETOUR_FOURNISSEUR, MISE_AU_REBUT).' }
+
+    ReservationDto:
+      type: object
+      required: [id, otId, pieceId, demandeId, priorite, quantiteDemandee, quantiteReservee, quantiteManquante, quantiteSortie, dateDemande, statut]
+      properties:
+        id: { type: integer, format: int64 }
+        otId: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        pieceReference: { type: string }
+        pieceDesignation: { type: string }
+        demandeId: { type: string, format: uuid }
+        priorite: { type: integer, minimum: 1, maximum: 3, description: 'Priorité de l''OT, tenue à jour par OtPrioriteModifiee.' }
+        quantiteDemandee: { type: integer, minimum: 1 }
+        quantiteReservee: { type: integer, minimum: 0 }
+        quantiteManquante: { type: integer, minimum: 0 }
+        quantiteSortie: { type: integer, minimum: 0 }
+        dateDemande: { type: string, format: date-time }
+        statut: { $ref: '#/components/schemas/StatutReservation' }
+
+    PageReservationDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/ReservationDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    TransfertRequete:
+      type: object
+      required: [reservationCibleId, quantite]
+      properties:
+        reservationCibleId: { type: integer, format: int64 }
+        quantite: { type: integer, minimum: 1 }
+
+    TransfertResultatDto:
+      type: object
+      required: [source, cible]
+      properties:
+        source: { $ref: '#/components/schemas/ReservationDto' }
+        cible: { $ref: '#/components/schemas/ReservationDto' }
+
+    SortieRequete:
+      type: object
+      required: [quantite]
+      properties:
+        quantite: { type: integer, minimum: 1 }
+        motif: { type: [string, 'null'], maxLength: 1000, description: 'Obligatoire si la quantité dépasse le réservé non sorti.' }
+
+    MouvementRequete:
+      type: object
+      required: [type, pieceId, motif]
+      properties:
+        type:
+          type: string
+          enum: [RETOUR, CORRECTION_INVENTAIRE, RETOUR_FOURNISSEUR, MISE_AU_REBUT]
+        pieceId: { type: integer, format: int64 }
+        quantite: { type: [integer, 'null'], minimum: 1, description: 'RETOUR, RETOUR_FOURNISSEUR, MISE_AU_REBUT.' }
+        quantitePhysiqueComptee: { type: [integer, 'null'], minimum: 0, description: 'CORRECTION_INVENTAIRE.' }
+        otId: { type: [integer, 'null'], format: int64, description: 'RETOUR.' }
+        motif: { type: string, minLength: 1, maxLength: 1000 }
+
+    MouvementDto:
+      type: object
+      required: [id, pieceId, type, quantite, variation, quantitePhysiqueApres, date]
+      properties:
+        id: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        type: { $ref: '#/components/schemas/TypeMouvement' }
+        quantite: { type: integer, minimum: 1 }
+        variation: { type: integer, description: 'Effet signé sur le stock physique.' }
+        quantitePhysiqueApres: { type: integer, minimum: 0 }
+        otId: { type: [integer, 'null'], format: int64 }
+        commandeId: { type: [integer, 'null'], format: int64 }
+        motif: { type: [string, 'null'] }
+        utilisateurId: { type: [string, 'null'] }
+        date: { type: string, format: date-time }
+
+    PageMouvementDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/MouvementDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    ReservationDemandeRequete:
+      type: object
+      required: [demandeId, otId, priorite, lignes]
+      properties:
+        demandeId: { type: string, format: uuid, description: 'Identifiant unique de la demande, réutilisé à chaque nouvel essai.' }
+        otId: { type: integer, format: int64 }
+        priorite: { type: integer, minimum: 1, maximum: 3 }
+        lignes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [pieceId, quantite]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              quantite: { type: integer, minimum: 1 }
+
+    LigneReservationResultat:
+      type: object
+      required: [reservationId, pieceId, quantiteDemandee, quantiteReservee, quantiteManquante, statut]
+      properties:
+        reservationId: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        quantiteDemandee: { type: integer, minimum: 1 }
+        quantiteReservee: { type: integer, minimum: 0 }
+        quantiteManquante: { type: integer, minimum: 0 }
+        statut: { $ref: '#/components/schemas/StatutReservation' }
+
+    ReservationResultatDto:
+      type: object
+      required: [demandeId, otId, complete, lignes]
+      properties:
+        demandeId: { type: string, format: uuid }
+        otId: { type: integer, format: int64 }
+        complete: { type: boolean, description: 'Vrai si toutes les réservations de l''OT sont complètes après cette demande.' }
+        lignes:
+          type: array
+          items: { $ref: '#/components/schemas/LigneReservationResultat' }
+
+    ParametresCalculRequete:
+      type: object
+      required: [periode, pieces]
+      properties:
+        periode: { type: string, pattern: '^\d{4}-\d{2}$', description: 'Mois du calcul (YearMonth), ex. 2027-01.' }
+        pieces:
+          type: array
+          items:
+            type: object
+            required: [pieceId, classeAbc, criticite, etatDormance]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              classeAbc: { $ref: '#/components/schemas/ClasseAbc' }
+              criticite: { type: integer, minimum: 1, maximum: 3 }
+              etatDormance: { $ref: '#/components/schemas/EtatDormance' }
+              stockMin: { type: [integer, 'null'], minimum: 0, description: 'Null → seuils inchangés (moins de 3 mois d''historique).' }
+              stockMax: { type: [integer, 'null'], minimum: 0 }
+
+    ParametresCalculResultatDto:
+      type: object
+      required: [piecesMisesAJour, seuilsIgnoresVerrouilles, alertesEmises]
+      properties:
+        piecesMisesAJour: { type: integer, minimum: 0 }
+        seuilsIgnoresVerrouilles: { type: integer, minimum: 0 }
+        alertesEmises: { type: integer, minimum: 0 }

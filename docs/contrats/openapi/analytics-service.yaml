@@ -1,0 +1,242 @@
+openapi: 3.1.0
+info:
+  title: Analytics Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Indicateurs de temps d'arrêt et de stock (AN-01 à AN-06). Port 8086, base `analytics_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur. Aucun chemin `/internal/**`.
+    - Jeton JWT Keycloak obligatoire ; `x-roles` = rôles acceptés.
+    - Erreurs : format `Erreur`.
+    - Données alimentées par les topics `ot-events`, `reservation-events`, `stock-mouvements`, `reappro-alertes`, `achat-events` (AN-01),
+      les libellés et ateliers par `GET /api/equipements`, le stock et les prix par `GET /api/pieces` (jeton `gmao-analytics`, repli : cache).
+    - Durées en **minutes** (entiers) ; parts et taux entre 0 et 1 ; montants en DH.
+
+    Temps d'arrêt : seules les pannes avec arrêt d'OT correctifs non annulés comptent. Étapes : prise en charge
+    (signalement → 1er EN_DIAGNOSTIC), diagnostic (EN_DIAGNOSTIC → EN_ATTENTE_PIECE ou EN_REPARATION), attente de pièce
+    (chaque EN_ATTENTE_PIECE → EN_REPARATION, cumulée), réparation (chaque EN_REPARATION → EN_ATTENTE_PIECE ou TERMINE, cumulée) ;
+    total = signalement → TERMINE = somme des quatre étapes.
+servers:
+  - url: http://localhost:8080
+    description: Gateway
+security:
+  - jwt: []
+tags:
+  - name: TempsArret
+  - name: Stock
+
+paths:
+  /api/analytics/temps-arret:
+    get:
+      tags: [TempsArret]
+      operationId: indicateursTempsArret
+      summary: Temps d'arrêt, part d'attente de pièce, MTTR, MTBF
+      description: |
+        Indicateurs sur la période [debut, fin] (pannes signalées dans la période), globaux et par groupe (`regroupement`).
+        Un technicien ne voit que ses OT : le filtre est imposé par le service à partir de `OtAffectationModifiee`.
+        Part d'attente = attente de pièce ÷ temps d'arrêt total ; MTTR = somme des temps d'arrêt ÷ nombre de pannes avec arrêt ;
+        MTBF = (durée de la période − temps d'arrêt total) ÷ nombre de pannes avec arrêt. Pour un groupe de plusieurs
+        équipements (atelier, ensemble), la durée de la période est multipliée par le nombre d'équipements du groupe.
+        Indicateur sans panne : null.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, ADMIN]
+      x-restriction: Un technicien ne voit que les OT qui lui ont été affectés.
+      x-exigences: [AN-02, AN-03, AN-05]
+      parameters:
+        - name: debut
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: fin
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: equipementId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: atelierId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: regroupement
+          in: query
+          schema:
+            type: string
+            enum: [EQUIPEMENT, ATELIER, MOIS, TRIMESTRE, ANNEE]
+            default: EQUIPEMENT
+      responses:
+        '200':
+          description: Indicateurs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TempsArretDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `PERIODE_INVALIDE` (debut après fin).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/analytics/stock:
+    get:
+      tags: [Stock]
+      operationId: indicateursStock
+      summary: Valeur du stock, ruptures, taux de service, valeur immobilisée, matrice criticité × ABC
+      description: |
+        AN-04 : valeur du stock = Σ stock physique × prix ; valeur immobilisée = Σ quantité × prix des pièces DORMANTE ;
+        ruptures = demandes de pièces (lignes de réservation, cause DEMANDE) non servies entièrement ; taux de service réel =
+        demandes servies entièrement ÷ total des demandes. Évolution mois par mois sur [debut, fin] (YearMonth).
+      x-roles: [MAGASINIER, RESP_MAINTENANCE, ADMIN]
+      x-exigences: [AN-04, AN-05]
+      parameters:
+        - name: debut
+          in: query
+          required: true
+          schema: { type: string, pattern: '^\d{4}-\d{2}$' }
+        - name: fin
+          in: query
+          required: true
+          schema: { type: string, pattern: '^\d{4}-\d{2}$' }
+      responses:
+        '200':
+          description: Indicateurs de stock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IndicateursStockDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `PERIODE_INVALIDE`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  responses:
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [400] }
+        code: { type: string, examples: [PERIODE_INVALIDE] }
+        message: { type: string, examples: ["La date de début doit précéder la date de fin."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+
+    DecompositionDto:
+      type: object
+      required: [nbPannesAvecArret, priseEnChargeMinutes, diagnosticMinutes, attentePieceMinutes, reparationMinutes, totalMinutes]
+      properties:
+        nbPannesAvecArret: { type: integer, minimum: 0 }
+        priseEnChargeMinutes: { type: integer, minimum: 0 }
+        diagnosticMinutes: { type: integer, minimum: 0 }
+        attentePieceMinutes: { type: integer, minimum: 0 }
+        reparationMinutes: { type: integer, minimum: 0 }
+        totalMinutes: { type: integer, minimum: 0 }
+        partAttentePiece: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        mttrMinutes: { type: [integer, 'null'], minimum: 0 }
+        mtbfMinutes: { type: [integer, 'null'], minimum: 0 }
+
+    GroupeTempsArretDto:
+      allOf:
+        - type: object
+          required: [cle, libelle]
+          properties:
+            cle: { type: string, description: 'Identifiant de l''équipement ou de l''atelier, ou période (2026-12, 2026-T4, 2026).' }
+            libelle: { type: string, examples: [P-102 — Pompe principale ligne 1] }
+        - $ref: '#/components/schemas/DecompositionDto'
+
+    FaitTempsArretDto:
+      type: object
+      required: [otId, equipementId, atelierId, date, priseEnChargeMinutes, diagnosticMinutes, attentePieceMinutes, reparationMinutes, totalMinutes, termine]
+      properties:
+        otId: { type: integer, format: int64 }
+        equipementId: { type: integer, format: int64 }
+        atelierId: { type: integer, format: int64 }
+        date: { type: string, format: date, description: 'Date du signalement.' }
+        priseEnChargeMinutes: { type: integer, minimum: 0 }
+        diagnosticMinutes: { type: integer, minimum: 0 }
+        attentePieceMinutes: { type: integer, minimum: 0 }
+        reparationMinutes: { type: integer, minimum: 0 }
+        totalMinutes: { type: integer, minimum: 0 }
+        termine: { type: boolean, description: 'Faux tant que l''OT n''est pas TERMINE (durées arrêtées à l''instant de la requête).' }
+
+    TempsArretDto:
+      type: object
+      required: [debut, fin, regroupement, global, groupes, ots]
+      properties:
+        debut: { type: string, format: date }
+        fin: { type: string, format: date }
+        regroupement:
+          type: string
+          enum: [EQUIPEMENT, ATELIER, MOIS, TRIMESTRE, ANNEE]
+        global: { $ref: '#/components/schemas/DecompositionDto' }
+        groupes:
+          type: array
+          items: { $ref: '#/components/schemas/GroupeTempsArretDto' }
+        ots:
+          type: array
+          items: { $ref: '#/components/schemas/FaitTempsArretDto' }
+
+    CelluleMatriceDto:
+      type: object
+      required: [criticite, classeAbc, nbPieces, valeurStock]
+      properties:
+        criticite: { type: integer, minimum: 1, maximum: 3 }
+        classeAbc: { type: string, enum: [A, B, C] }
+        nbPieces: { type: integer, minimum: 0 }
+        valeurStock: { type: number, minimum: 0 }
+
+    MoisStockDto:
+      type: object
+      required: [mois, valeurStock, nbDemandes, nbRuptures, quantiteConsommee]
+      properties:
+        mois: { type: string, pattern: '^\d{4}-\d{2}$' }
+        valeurStock: { type: number, minimum: 0 }
+        nbDemandes: { type: integer, minimum: 0 }
+        nbRuptures: { type: integer, minimum: 0 }
+        tauxServiceReel: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        quantiteConsommee: { type: integer, description: 'Sorties pour OT moins retours.' }
+
+    IndicateursStockDto:
+      type: object
+      required: [valeurStock, valeurImmobilisee, nbDemandes, nbRuptures, repartitionAbc, matrice, parMois, donneesAJour]
+      properties:
+        valeurStock: { type: number, minimum: 0, description: 'Valeur actuelle.' }
+        valeurImmobilisee: { type: number, minimum: 0, description: 'Valeur actuelle des pièces DORMANTE.' }
+        nbDemandes: { type: integer, minimum: 0, description: 'Sur la période.' }
+        nbRuptures: { type: integer, minimum: 0, description: 'Sur la période.' }
+        tauxServiceReel: { type: [number, 'null'], minimum: 0, maximum: 1 }
+        repartitionAbc:
+          type: array
+          items:
+            type: object
+            required: [classeAbc, nbPieces, valeurStock]
+            properties:
+              classeAbc: { type: string, enum: [A, B, C] }
+              nbPieces: { type: integer, minimum: 0 }
+              valeurStock: { type: number, minimum: 0 }
+        matrice:
+          type: array
+          items: { $ref: '#/components/schemas/CelluleMatriceDto' }
+        parMois:
+          type: array
+          items: { $ref: '#/components/schemas/MoisStockDto' }
+        donneesAJour: { type: boolean, description: 'Faux quand le Stock Service n''a pas répondu et que les valeurs viennent du cache (repli).' }

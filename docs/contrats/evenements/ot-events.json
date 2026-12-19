@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/ot-events.json",
+  "title": "Topic Kafka ot-events",
+  "description": "Faits du cycle de vie d'un ordre de travail (MT-10). Producteur : maintenance-service. Consommateurs : equipement-service (état de l'équipement, EQ-05), stock-service (libération des réservations, ST-07 ; priorité gardée sur les réservations), analytics-service (temps d'arrêt, AN-02). Publication après validation de la transaction (AFTER_COMMIT) ; chaque consommateur ignore un eventId déjà traité (table EvenementTraite) ; après 3 essais en erreur, le message part dans ot-events.DLT. Le passage à CLOTURE est publié seulement en OtCloture et le passage à ANNULE seulement en OtAnnule : OtStatutModifie couvre tous les autres changements de statut, dont le passage automatique à EN_ATTENTE_PIECE.",
+  "x-canal": {
+    "type": "kafka",
+    "topic": "ot-events",
+    "cle": "otId",
+    "producteur": "maintenance-service",
+    "consommateurs": ["equipement-service", "stock-service", "analytics-service"],
+    "topicErreurs": "ot-events.DLT"
+  },
+  "type": "object",
+  "required": ["eventId", "type", "occurredAt", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid", "description": "Identifiant unique de l'événement (idempotence des consommateurs)." },
+    "type": {
+      "type": "string",
+      "enum": ["OtCree", "OtStatutModifie", "OtPrioriteModifiee", "OtAffectationModifiee", "OtCloture", "OtAnnule"]
+    },
+    "occurredAt": { "type": "string", "format": "date-time", "description": "Instant UTC du fait métier." },
+    "source": { "const": "maintenance-service" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "OtCree" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtCree" } } } },
+    { "if": { "properties": { "type": { "const": "OtStatutModifie" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtStatutModifie" } } } },
+    { "if": { "properties": { "type": { "const": "OtPrioriteModifiee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtPrioriteModifiee" } } } },
+    { "if": { "properties": { "type": { "const": "OtAffectationModifiee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtAffectationModifiee" } } } },
+    { "if": { "properties": { "type": { "const": "OtCloture" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtCloture" } } } },
+    { "if": { "properties": { "type": { "const": "OtAnnule" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/OtAnnule" } } } }
+  ],
+  "$defs": {
+    "StatutOT": {
+      "type": "string",
+      "enum": ["CREE", "PLANIFIE", "EN_DIAGNOSTIC", "EN_ATTENTE_PIECE", "EN_REPARATION", "TERMINE", "CLOTURE", "ANNULE"]
+    },
+    "TypeOT": { "type": "string", "enum": ["CORRECTIF", "PREVENTIF"] },
+    "Gravite": { "type": "string", "enum": ["FAIBLE", "MOYENNE", "ELEVEE"] },
+    "Priorite": { "type": "integer", "minimum": 1, "maximum": 3, "description": "1 = urgente, 2 = normale, 3 = basse." },
+    "UtilisateurId": { "type": "string", "description": "Identifiant Keycloak (sub) de l'utilisateur." },
+    "OtCree": {
+      "type": "object",
+      "description": "Un OT est créé : au signalement d'une panne (OT correctif, statut CREE) ou par le responsable (OT préventif, statut PLANIFIE, MT-11). Equipement passe l'équipement EN_PANNE si avecArret est vrai ; Analytics ouvre le fait de temps d'arrêt à dateDeclaration.",
+      "required": ["otId", "numero", "type", "equipementId", "priorite", "statut", "avecArret", "auteurId", "dateCreation"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "numero": { "type": "string", "examples": ["OT-0153"] },
+        "type": { "$ref": "#/$defs/TypeOT" },
+        "equipementId": { "type": "integer", "format": "int64" },
+        "panneId": { "type": ["integer", "null"], "format": "int64", "description": "Null pour un OT préventif." },
+        "gravite": { "oneOf": [{ "$ref": "#/$defs/Gravite" }, { "type": "null" }], "description": "Null pour un OT préventif." },
+        "avecArret": { "type": "boolean", "description": "Panne avec arrêt de l'équipement. Toujours false pour un OT préventif (arrêt prévu, hors indicateurs)." },
+        "dateDeclaration": { "type": ["string", "null"], "format": "date-time", "description": "Signalement de la panne : début du temps d'arrêt. Null pour un OT préventif." },
+        "priorite": { "$ref": "#/$defs/Priorite" },
+        "statut": { "$ref": "#/$defs/StatutOT", "description": "CREE (correctif) ou PLANIFIE (préventif)." },
+        "technicienIds": { "type": "array", "items": { "$ref": "#/$defs/UtilisateurId" }, "description": "Vide pour un OT correctif ; techniciens affectés pour un OT préventif." },
+        "auteurId": { "$ref": "#/$defs/UtilisateurId" },
+        "dateCreation": { "type": "string", "format": "date-time" }
+      }
+    },
+    "OtStatutModifie": {
+      "type": "object",
+      "description": "Changement de statut d'un OT, sauf CLOTURE et ANNULE (MT-04, MT-05). Equipement : passage à TERMINE → EN_SERVICE s'il n'a plus d'autre OT avec arrêt en cours. Analytics : bornes des étapes du temps d'arrêt.",
+      "required": ["otId", "equipementId", "type", "avecArret", "ancienStatut", "nouveauStatut", "auteurId", "dateChangement"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "equipementId": { "type": "integer", "format": "int64" },
+        "type": { "$ref": "#/$defs/TypeOT" },
+        "avecArret": { "type": "boolean" },
+        "ancienStatut": { "$ref": "#/$defs/StatutOT" },
+        "nouveauStatut": {
+          "type": "string",
+          "enum": ["PLANIFIE", "EN_DIAGNOSTIC", "EN_ATTENTE_PIECE", "EN_REPARATION", "TERMINE"]
+        },
+        "auteurId": { "type": ["string", "null"], "description": "Identifiant Keycloak de l'auteur ; null quand l'application change le statut seule (EN_ATTENTE_PIECE)." },
+        "dateChangement": { "type": "string", "format": "date-time" }
+      }
+    },
+    "OtPrioriteModifiee": {
+      "type": "object",
+      "description": "Le responsable modifie la priorité (MT-02). Stock met à jour la priorité gardée sur les réservations de l'OT (ordre de service).",
+      "required": ["otId", "anciennePriorite", "nouvellePriorite", "auteurId"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "anciennePriorite": { "$ref": "#/$defs/Priorite" },
+        "nouvellePriorite": { "$ref": "#/$defs/Priorite" },
+        "auteurId": { "$ref": "#/$defs/UtilisateurId" }
+      }
+    },
+    "OtAffectationModifiee": {
+      "type": "object",
+      "description": "Les techniciens affectés changent (planification ou réaffectation, MT-03). Analytics en a besoin pour limiter un technicien à ses OT (GET /api/analytics/temps-arret).",
+      "required": ["otId", "technicienIds", "auteurId"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "technicienIds": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/UtilisateurId" } },
+        "auteurId": { "$ref": "#/$defs/UtilisateurId" }
+      }
+    },
+    "OtCloture": {
+      "type": "object",
+      "description": "Le responsable valide le compte rendu : l'OT passe de TERMINE à CLOTURE (MT-08). Stock libère les réservations non utilisées (ST-07).",
+      "required": ["otId", "equipementId", "auteurId", "dateCloture"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "equipementId": { "type": "integer", "format": "int64" },
+        "auteurId": { "$ref": "#/$defs/UtilisateurId" },
+        "dateCloture": { "type": "string", "format": "date-time" }
+      }
+    },
+    "OtAnnule": {
+      "type": "object",
+      "description": "Le responsable annule un OT pas encore terminé (MT-09). Stock libère les réservations (ST-07) ; Equipement repasse EN_SERVICE s'il n'a plus d'autre OT avec arrêt en cours ; Analytics exclut l'OT des indicateurs.",
+      "required": ["otId", "equipementId", "avecArret", "ancienStatut", "motif", "auteurId", "dateAnnulation"],
+      "additionalProperties": false,
+      "properties": {
+        "otId": { "type": "integer", "format": "int64" },
+        "equipementId": { "type": "integer", "format": "int64" },
+        "avecArret": { "type": "boolean" },
+        "ancienStatut": { "$ref": "#/$defs/StatutOT" },
+        "motif": { "type": "string", "minLength": 1 },
+        "auteurId": { "$ref": "#/$defs/UtilisateurId" },
+        "dateAnnulation": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "3f0b8f5e-6a1d-4f8e-9a52-0c1d2e3f4a5b",
+      "type": "OtCree",
+      "occurredAt": "2026-12-14T08:00:02Z",
+      "source": "maintenance-service",
+      "payload": {
+        "otId": 153, "numero": "OT-0153", "type": "CORRECTIF", "equipementId": 102, "panneId": 211,
+        "gravite": "ELEVEE", "avecArret": true, "dateDeclaration": "2026-12-14T08:00:00Z", "priorite": 1,
+        "statut": "CREE", "technicienIds": [], "auteurId": "a1b2c3d4-0000-4000-8000-000000000001",
+        "dateCreation": "2026-12-14T08:00:00Z"
+      }
+    },
+    {
+      "eventId": "7c2a1e44-1b2c-4d3e-8f90-112233445566",
+      "type": "OtStatutModifie",
+      "occurredAt": "2026-12-14T09:15:00Z",
+      "source": "maintenance-service",
+      "payload": {
+        "otId": 153, "equipementId": 102, "type": "CORRECTIF", "avecArret": true,
+        "ancienStatut": "EN_DIAGNOSTIC", "nouveauStatut": "EN_ATTENTE_PIECE", "auteurId": null,
+        "dateChangement": "2026-12-14T09:15:00Z"
+      }
+    }
+  ]
+}

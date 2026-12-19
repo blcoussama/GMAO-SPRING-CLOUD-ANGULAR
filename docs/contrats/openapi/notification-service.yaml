@@ -1,0 +1,173 @@
+openapi: 3.1.0
+info:
+  title: Notification Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Notifications dans l'application (temps réel, lu / non lu) et par e-mail (NT-01 à NT-04). Port 8087, base `notification_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur. Aucun chemin `/internal/**`.
+    - Jeton JWT Keycloak obligatoire. Chacun ne voit que ses propres notifications (destinataireId = `sub` du jeton).
+    - Erreurs : format `Erreur` ; listes paginées `{ content, page }` (`?page=`, `?size=`).
+    - Entrée : file RabbitMQ `notification.queue` (voir le schéma `evenements/notifications.json`). Une notification par destinataire ;
+      urgente → e-mail en plus (SMTP Gmail, NT-03).
+
+    **WebSocket** (`/ws/notifications`, STOMP, NT-02), passe par la Gateway (route à prévoir en plus de `/api/**`) :
+    - le navigateur ne peut pas ajouter d'en-tête `Authorization` : le jeton est envoyé dans la trame STOMP `CONNECT`
+      (en-tête natif `Authorization: Bearer <jeton>`), vérifié par un intercepteur ;
+    - abonnement : `/user/queue/notifications` ; chaque message est un `NotificationDto` ;
+    - le compteur de non lues se relit par `GET /api/notifications/moi/compteur` après réception.
+servers:
+  - url: http://localhost:8080
+    description: Gateway
+security:
+  - jwt: []
+tags:
+  - name: Notifications
+
+paths:
+  /api/notifications/moi:
+    get:
+      tags: [Notifications]
+      operationId: mesNotifications
+      summary: Mes notifications (historique)
+      description: Tri par date décroissante.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [NT-02, NT-04]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: lu
+          in: query
+          description: Filtre lu / non lu ; absent = toutes.
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Page de notifications
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageNotificationDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /api/notifications/moi/compteur:
+    get:
+      tags: [Notifications]
+      operationId: compteurNonLues
+      summary: Nombre de notifications non lues (cloche de l'en-tête)
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [NT-02]
+      responses:
+        '200':
+          description: Compteur
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonLues]
+                properties:
+                  nonLues: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /api/notifications/{id}/lu:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    patch:
+      tags: [Notifications]
+      operationId: marquerLue
+      summary: Marquer une notification comme lue
+      description: Sans corps. Une notification d'un autre utilisateur répond 404 (on ne révèle pas son existence).
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [NT-02]
+      responses:
+        '200':
+          description: Notification lue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404':
+          description: '`NOTIFICATION_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao).
+
+  responses:
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [404] }
+        code: { type: string, examples: [NOTIFICATION_INTROUVABLE] }
+        message: { type: string, examples: ["Notification introuvable."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    NotificationDto:
+      type: object
+      required: [id, type, message, urgente, canal, dateEnvoi, lu]
+      properties:
+        id: { type: integer, format: int64 }
+        type:
+          type: string
+          description: Type de la demande de notification (voir notifications.json).
+          enum:
+            - PANNE_SIGNALEE
+            - OT_AFFECTE
+            - PIECES_PRETES
+            - RESERVATION_TRANSFEREE
+            - RESERVATION_REDUITE
+            - OT_ATTENTE_PIECE_PROLONGEE
+            - OT_A_VALIDER
+            - COMPTE_RENDU_RENVOYE
+            - PIECES_A_PREPARER
+            - DEMANDE_ACHAT_CREEE
+            - COMMANDE_EN_RETARD
+            - PIECES_DORMANTES
+            - CALCUL_MENSUEL_ECHEC
+        message: { type: string }
+        urgente: { type: boolean }
+        canal:
+          type: string
+          enum: [IN_APP, EMAIL]
+          description: EMAIL = notification affichée et envoyée aussi par e-mail (urgente) ; IN_APP = affichée seulement.
+        role: { type: [string, 'null'], description: 'Rôle visé par la demande d''origine, s''il y en avait un.' }
+        dateEnvoi: { type: string, format: date-time }
+        lu: { type: boolean }
+
+    PageNotificationDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
