@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/achat-events.json",
+  "title": "Topic Kafka achat-events",
+  "description": "Faits des achats (AC-08). Producteur : achat-service. Consommateurs : stock-service (quantité en commande, ST-10 ; entrée en stock à la réception, ST-11 ; pas de nouvelle alerte après un rejet) et analytics-service. Clé de partition pieceId : une commande de plusieurs pièces publie un événement par ligne (une pièce par événement), pour garder l'ordre des événements d'une même pièce. Quantité en commande vue par Stock = somme des quantités des demandes ouvertes (CREEE ou VALIDEE) + quantités commandées non reçues des commandes non annulées. Publication AFTER_COMMIT, consommateurs idempotents (eventId), DLT : achat-events.DLT.",
+  "x-canal": {
+    "type": "kafka",
+    "topic": "achat-events",
+    "cle": "pieceId",
+    "producteur": "achat-service",
+    "consommateurs": ["stock-service", "analytics-service"],
+    "topicErreurs": "achat-events.DLT"
+  },
+  "type": "object",
+  "required": ["eventId", "type", "occurredAt", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "type": {
+      "type": "string",
+      "enum": ["DemandeAchatOuverte", "DemandeAchatModifiee", "DemandeAchatRejetee", "CommandeEnvoyee", "CommandeAnnulee", "ReceptionEnregistree"]
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "source": { "const": "achat-service" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "DemandeAchatOuverte" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DemandeAchatOuverte" } } } },
+    { "if": { "properties": { "type": { "const": "DemandeAchatModifiee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DemandeAchatModifiee" } } } },
+    { "if": { "properties": { "type": { "const": "DemandeAchatRejetee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DemandeAchatRejetee" } } } },
+    { "if": { "properties": { "type": { "const": "CommandeEnvoyee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/CommandeEnvoyee" } } } },
+    { "if": { "properties": { "type": { "const": "CommandeAnnulee" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/CommandeAnnulee" } } } },
+    { "if": { "properties": { "type": { "const": "ReceptionEnregistree" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ReceptionEnregistree" } } } }
+  ],
+  "$defs": {
+    "OrigineDA": { "type": "string", "enum": ["ALERTE", "MANUELLE"] },
+    "DemandeAchatOuverte": {
+      "type": "object",
+      "description": "Une demande d'achat est créée, depuis une alerte ou à la main (AC-01, AC-02). Stock ajoute quantite à la quantité en commande.",
+      "required": ["demandeAchatId", "pieceId", "quantite", "urgente", "origine"],
+      "additionalProperties": false,
+      "properties": {
+        "demandeAchatId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantite": { "type": "integer", "minimum": 1 },
+        "urgente": { "type": "boolean" },
+        "origine": { "$ref": "#/$defs/OrigineDA" },
+        "otId": { "type": ["integer", "null"], "format": "int64" }
+      }
+    },
+    "DemandeAchatModifiee": {
+      "type": "object",
+      "description": "La quantité ou l'urgence d'une demande ouverte change : nouvelle alerte sur une demande déjà ouverte ou modification par le magasinier. Stock remplace ancienneQuantite par nouvelleQuantite dans la quantité en commande.",
+      "required": ["demandeAchatId", "pieceId", "ancienneQuantite", "nouvelleQuantite", "urgente"],
+      "additionalProperties": false,
+      "properties": {
+        "demandeAchatId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "ancienneQuantite": { "type": "integer", "minimum": 1 },
+        "nouvelleQuantite": { "type": "integer", "minimum": 1 },
+        "urgente": { "type": "boolean" },
+        "otId": { "type": ["integer", "null"], "format": "int64" }
+      }
+    },
+    "DemandeAchatRejetee": {
+      "type": "object",
+      "description": "Le magasinier rejette la demande avec un motif. Stock retire quantite de la quantité en commande et n'émet plus d'alerte pour la pièce avant son prochain mouvement de stock.",
+      "required": ["demandeAchatId", "pieceId", "quantite", "motifRejet", "auteurId"],
+      "additionalProperties": false,
+      "properties": {
+        "demandeAchatId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantite": { "type": "integer", "minimum": 1 },
+        "motifRejet": { "type": "string", "minLength": 1 },
+        "auteurId": { "type": "string" }
+      }
+    },
+    "CommandeEnvoyee": {
+      "type": "object",
+      "description": "Une ligne de commande envoyée au fournisseur (AC-04) ; la demande d'achat liée passe COMMANDEE. Stock remplace la quantité de la demande par la quantité commandée dans la quantité en commande.",
+      "required": ["commandeId", "numero", "fournisseurId", "pieceId", "quantite", "demandeAchatId", "quantiteDemandeAchat"],
+      "additionalProperties": false,
+      "properties": {
+        "commandeId": { "type": "integer", "format": "int64" },
+        "numero": { "type": "string", "examples": ["CMD-0042"] },
+        "fournisseurId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantite": { "type": "integer", "minimum": 1, "description": "Quantité commandée." },
+        "demandeAchatId": { "type": "integer", "format": "int64" },
+        "quantiteDemandeAchat": { "type": "integer", "minimum": 1, "description": "Quantité de la demande d'achat, déjà comptée en commande par Stock." }
+      }
+    },
+    "CommandeAnnulee": {
+      "type": "object",
+      "description": "Une ligne d'une commande annulée avant réception complète (AC-07). Stock retire quantiteNonRecue de la quantité en commande et vérifie de nouveau la condition d'alerte.",
+      "required": ["commandeId", "pieceId", "quantiteNonRecue", "auteurId"],
+      "additionalProperties": false,
+      "properties": {
+        "commandeId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantiteNonRecue": { "type": "integer", "minimum": 0 },
+        "auteurId": { "type": "string" }
+      }
+    },
+    "ReceptionEnregistree": {
+      "type": "object",
+      "description": "Une ligne d'une réception totale ou partielle (AC-05). Stock fait l'entrée en stock (mouvement ENTREE), retire quantiteRecue de la quantité en commande, puis réserve en priorité pour les OT en attente de cette pièce : priorité 1, puis 2, puis 3, à égalité la demande la plus ancienne (ST-11).",
+      "required": ["commandeId", "receptionId", "pieceId", "quantiteRecue", "quantiteRestante", "prixUnitaire", "auteurId", "dateReception"],
+      "additionalProperties": false,
+      "properties": {
+        "commandeId": { "type": "integer", "format": "int64" },
+        "receptionId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "quantiteRecue": { "type": "integer", "minimum": 1 },
+        "quantiteRestante": { "type": "integer", "minimum": 0, "description": "Quantité de la ligne encore attendue, toujours comptée en commande." },
+        "prixUnitaire": { "type": "number", "minimum": 0 },
+        "auteurId": { "type": "string" },
+        "dateReception": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "4e5f6a7b-8c9d-4e0f-a1b2-c3d4e5f6a7b8",
+      "type": "ReceptionEnregistree",
+      "occurredAt": "2026-12-16T10:00:00Z",
+      "source": "achat-service",
+      "payload": {
+        "commandeId": 42, "receptionId": 77, "pieceId": 12, "quantiteRecue": 4, "quantiteRestante": 0,
+        "prixUnitaire": 80.00, "auteurId": "a1b2c3d4-0000-4000-8000-000000000003", "dateReception": "2026-12-16T10:00:00Z"
+      }
+    }
+  ]
+}

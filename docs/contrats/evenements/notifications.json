@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/notifications.json",
+  "title": "Exchange RabbitMQ notifications",
+  "description": "Demande de notification (NT-01). Producteurs : maintenance-service, stock-service, achat-service, batch-service. Consommateur : notification-service (file notification.queue, durable, liée à notification.queue.dlq). Le message vise soit des utilisateurs précis (destinataireIds), soit un rôle (role) : dans ce cas Notification lit les utilisateurs du rôle et leur e-mail dans Keycloak et crée une notification par destinataire. urgente = vrai → e-mail en plus de l'affichage dans l'application (NT-03). Accusé de traitement envoyé seulement après traitement réussi ; messageId déjà traité → ignoré.",
+  "x-canal": {
+    "type": "rabbitmq",
+    "exchange": "notifications",
+    "typeExchange": "topic",
+    "clesRoutage": "<prefixe>.<type en minuscules avec tirets> ; prefixe = technicien | maintenance | magasin | admin ; exemple : maintenance.panne-signalee",
+    "file": "notification.queue",
+    "liaisons": ["technicien.*", "maintenance.*", "magasin.*", "admin.*"],
+    "fileRejet": "notification.queue.dlq",
+    "producteurs": ["maintenance-service", "stock-service", "achat-service", "batch-service"],
+    "consommateur": "notification-service"
+  },
+  "type": "object",
+  "required": ["messageId", "type", "occurredAt", "source", "message", "urgente"],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": { "type": "string", "format": "uuid" },
+    "type": { "$ref": "#/$defs/TypeNotification" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "source": { "type": "string", "enum": ["maintenance-service", "stock-service", "achat-service", "batch-service"] },
+    "destinataireIds": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Identifiants Keycloak des destinataires (préfixe technicien). Absent ou vide quand le message vise un rôle."
+    },
+    "role": {
+      "type": ["string", "null"],
+      "enum": ["RESP_MAINTENANCE", "MAGASINIER", "ADMIN", null],
+      "description": "Rôle visé (préfixes maintenance, magasin, admin). Null quand le message vise des utilisateurs précis."
+    },
+    "message": { "type": "string", "minLength": 1, "description": "Texte affiché, en français, rédigé par le producteur." },
+    "urgente": { "type": "boolean", "description": "Vrai → e-mail en plus." }
+  },
+  "oneOf": [
+    { "required": ["destinataireIds"], "properties": { "destinataireIds": { "minItems": 1 }, "role": { "type": "null" } } },
+    { "required": ["role"], "properties": { "role": { "type": "string" }, "destinataireIds": { "maxItems": 0 } } }
+  ],
+  "$defs": {
+    "TypeNotification": {
+      "type": "string",
+      "description": "Une valeur par situation à notifier. Producteur, destinataire et urgence de chacune : voir x-types.",
+      "enum": [
+        "PANNE_SIGNALEE",
+        "OT_AFFECTE",
+        "PIECES_PRETES",
+        "RESERVATION_TRANSFEREE",
+        "RESERVATION_REDUITE",
+        "OT_ATTENTE_PIECE_PROLONGEE",
+        "OT_A_VALIDER",
+        "COMPTE_RENDU_RENVOYE",
+        "PIECES_A_PREPARER",
+        "DEMANDE_ACHAT_CREEE",
+        "COMMANDE_EN_RETARD",
+        "PIECES_DORMANTES",
+        "CALCUL_MENSUEL_ECHEC"
+      ]
+    }
+  },
+  "x-types": [
+    { "type": "PANNE_SIGNALEE", "producteur": "maintenance-service", "cleRoutage": "maintenance.panne-signalee", "destinataire": "role RESP_MAINTENANCE", "urgente": "si l'équipement est de criticité 1" },
+    { "type": "OT_AFFECTE", "producteur": "maintenance-service", "cleRoutage": "technicien.ot-affecte", "destinataire": "techniciens affectés ou réaffectés", "urgente": "non" },
+    { "type": "PIECES_PRETES", "producteur": "maintenance-service", "cleRoutage": "technicien.pieces-pretes", "destinataire": "techniciens de l'OT", "urgente": "non", "quand": "à la réception de ReservationComplete" },
+    { "type": "RESERVATION_TRANSFEREE", "producteur": "maintenance-service", "cleRoutage": "technicien.reservation-transferee", "destinataire": "techniciens de l'OT source", "urgente": "non", "quand": "à la réception de ReservationTransferee" },
+    { "type": "RESERVATION_REDUITE", "producteur": "maintenance-service", "cleRoutage": "technicien.reservation-reduite", "destinataire": "techniciens de l'OT", "urgente": "non", "quand": "ReservationPartielle, cause CORRECTION_INVENTAIRE" },
+    { "type": "OT_ATTENTE_PIECE_PROLONGEE", "producteur": "maintenance-service", "cleRoutage": "maintenance.ot-attente-piece-prolongee", "destinataire": "role RESP_MAINTENANCE", "urgente": "oui", "quand": "une fois par attente" },
+    { "type": "OT_A_VALIDER", "producteur": "maintenance-service", "cleRoutage": "maintenance.ot-a-valider", "destinataire": "role RESP_MAINTENANCE", "urgente": "non" },
+    { "type": "COMPTE_RENDU_RENVOYE", "producteur": "maintenance-service", "cleRoutage": "technicien.compte-rendu-renvoye", "destinataire": "techniciens de l'OT", "urgente": "non" },
+    { "type": "PIECES_A_PREPARER", "producteur": "stock-service", "cleRoutage": "magasin.pieces-a-preparer", "destinataire": "role MAGASINIER", "urgente": "non", "quand": "après une réservation" },
+    { "type": "DEMANDE_ACHAT_CREEE", "producteur": "achat-service", "cleRoutage": "magasin.demande-achat-creee", "destinataire": "role MAGASINIER", "urgente": "si la demande est urgente" },
+    { "type": "COMMANDE_EN_RETARD", "producteur": "achat-service", "cleRoutage": "magasin.commande-en-retard", "destinataire": "role MAGASINIER", "urgente": "oui", "quand": "une fois par commande" },
+    { "type": "PIECES_DORMANTES", "producteur": "batch-service", "cleRoutage": "magasin.pieces-dormantes", "destinataire": "role MAGASINIER", "urgente": "non" },
+    { "type": "CALCUL_MENSUEL_ECHEC", "producteur": "batch-service", "cleRoutage": "admin.calcul-mensuel-echec", "destinataire": "role ADMIN", "urgente": "oui" }
+  ],
+  "examples": [
+    {
+      "messageId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "type": "PANNE_SIGNALEE",
+      "occurredAt": "2026-12-14T08:00:01Z",
+      "source": "maintenance-service",
+      "role": "RESP_MAINTENANCE",
+      "message": "Panne signalée sur la pompe P-102 (criticité 1) : OT-0153 créé.",
+      "urgente": true
+    },
+    {
+      "messageId": "6f5e4d3c-2b1a-4f0e-9d8c-7b6a5f4e3d2c",
+      "type": "PIECES_PRETES",
+      "occurredAt": "2026-12-16T10:00:02Z",
+      "source": "maintenance-service",
+      "destinataireIds": ["a1b2c3d4-0000-4000-8000-000000000001"],
+      "role": null,
+      "message": "OT-0153 : toutes vos pièces sont prêtes au magasin.",
+      "urgente": false
+    }
+  ]
+}

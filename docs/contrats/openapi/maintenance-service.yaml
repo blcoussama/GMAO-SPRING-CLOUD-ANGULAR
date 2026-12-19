@@ -1,0 +1,799 @@
+openapi: 3.1.0
+info:
+  title: Maintenance Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Pannes, ordres de travail (OT), statuts, demandes de pièces, comptes rendus (MT-01 à MT-11). Port 8082, base `maintenance_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur.
+    - Chemins `/internal/**` : OpenFeign uniquement (nom Eureka `maintenance-service`), jamais routés par la Gateway.
+    - Jeton JWT Keycloak obligatoire ; `x-roles` = rôles acceptés. « (ses OT) » : un technicien n'agit que sur les OT
+      qui lui sont affectés, contrôle fait dans le service → `403 OT_NON_AFFECTE`.
+    - Erreurs : format `Erreur` ; listes paginées `{ content, page }` (`?page=`, `?size=`).
+    - Chaque changement de statut est horodaté (`Instant` UTC) avec son auteur (MT-05) et publié sur `ot-events` (MT-10).
+
+    **Transitions de statut** :
+
+    | Vers | Depuis | Par | Condition |
+    | --- | --- | --- | --- |
+    | CREE | — | application (POST /api/pannes) | — |
+    | PLANIFIE | CREE | PUT …/planification | au moins un technicien |
+    | EN_DIAGNOSTIC | PLANIFIE | PATCH …/statut | — |
+    | EN_ATTENTE_PIECE | EN_DIAGNOSTIC, EN_REPARATION, PLANIFIE (préventif) | application seule | une réservation de l'OT est partielle |
+    | EN_REPARATION | EN_DIAGNOSTIC, EN_ATTENTE_PIECE | PATCH …/statut | aucune pièce manquante |
+    | TERMINE | EN_REPARATION | PATCH …/statut | compte rendu saisi |
+    | CLOTURE | TERMINE | POST …/validation (VALIDER) | compte rendu à valider |
+    | ANNULE | tout sauf TERMINE, CLOTURE, ANNULE | POST …/annulation | motif |
+
+    Un OT « en cours » est un OT ni TERMINE, ni CLOTURE, ni ANNULE (l'équipement repasse en service à TERMINE).
+servers:
+  - url: http://localhost:8080
+    description: Gateway (chemins /api/**)
+  - url: http://maintenance-service:8082
+    description: Accès direct d'un service à l'autre (chemins /internal/**)
+security:
+  - jwt: []
+tags:
+  - name: Pannes
+  - name: OT
+  - name: Pieces
+  - name: Techniciens
+  - name: Interne
+
+paths:
+  /api/pannes:
+    post:
+      tags: [Pannes]
+      operationId: signalerPanne
+      summary: Signaler une panne (crée aussi l'OT)
+      description: |
+        Crée la panne et un OT correctif au statut CREE. Priorité = criticité de l'équipement, remontée d'un niveau
+        si la gravité est ELEVEE ; criticité lue par `GET /api/equipements/{id}` (repli : priorité 2).
+        Publie `OtCree` ; notifie le responsable (`PANNE_SIGNALEE`, urgente si criticité 1).
+
+        Si l'équipement a déjà un OT en cours et que `confirmer` est faux : `409 OT_DEJA_EN_COURS`, `details = { otId, numero }` ; l'écran propose d'ouvrir cet OT ou de renvoyer la demande avec `confirmer=true`.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-01, MT-02]
+      parameters:
+        - name: confirmer
+          in: query
+          description: Vrai pour créer un second OT malgré un OT en cours (autre panne).
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PanneRequete' }
+      responses:
+        '201':
+          description: Panne et OT créés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignalementDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`EQUIPEMENT_INTROUVABLE` (réponse 404 de l''Equipement Service)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`OT_DEJA_EN_COURS`, avec `details.otId` et `details.numero`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot:
+    get:
+      tags: [OT]
+      operationId: listerOt
+      summary: Lister les OT (Kanban, mes OT)
+      description: Un technicien ne voit que ses OT ; le filtre technicienId est alors forcé à lui-même. Tri par priorité puis date de création.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [MT-04]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - name: statut
+          in: query
+          description: Un ou plusieurs statuts (paramètre répété).
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/StatutOT' }
+          style: form
+          explode: true
+        - name: technicienId
+          in: query
+          schema: { type: string }
+        - name: equipementId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/TypeOT' }
+      responses:
+        '200':
+          description: Page d'OT
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageOtResumeDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+    post:
+      tags: [OT]
+      operationId: creerOtPreventif
+      summary: Créer un OT préventif
+      description: OT sans panne, directement au statut PLANIFIE ; ses pièces peuvent être réservées dès ce statut ; hors indicateurs de temps d'arrêt. Publie `OtCree` (avecArret = false) et notifie les techniciens (`OT_AFFECTE`).
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-11]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtPreventifRequete' }
+      responses:
+        '201':
+          description: OT préventif créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`EQUIPEMENT_INTROUVABLE` ; `TECHNICIEN_INTROUVABLE` (identifiant absent du rôle TECHNICIEN dans Keycloak)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    get:
+      tags: [OT]
+      operationId: lireOt
+      summary: Détail d'un OT
+      description: Historique des statuts avec dates et auteurs, affectations, besoins en pièces, compte rendu. Les quantités réservées et sorties se lisent au Stock (`GET /api/reservations?otId=`).
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).
+      x-exigences: [MT-04, MT-05]
+      responses:
+        '200':
+          description: L'OT
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/OtNonAffecte' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+
+  /api/ot/{id}/planification:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    put:
+      tags: [OT]
+      operationId: planifierOt
+      summary: Planifier, affecter ou réaffecter des techniciens ; modifier la priorité
+      description: |
+        CREE → PLANIFIE à la première affectation. Réaffectation possible à tout moment avant TERMINE sans changer le statut.
+        Publie `OtAffectationModifiee`, `OtStatutModifie` (CREE → PLANIFIE) et `OtPrioriteModifiee` si la priorité change ;
+        notifie les techniciens nouvellement affectés (`OT_AFFECTE`).
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-02, MT-03]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanificationRequete' }
+      responses:
+        '200':
+          description: OT planifié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`OT_INTROUVABLE` ; `TECHNICIEN_INTROUVABLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`STATUT_OT_INCOMPATIBLE` : OT TERMINE, CLOTURE ou ANNULE.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}/statut:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    patch:
+      tags: [OT]
+      operationId: changerStatutOt
+      summary: Faire avancer l'OT (EN_DIAGNOSTIC, EN_REPARATION, TERMINE)
+      description: |
+        Seules les cibles EN_DIAGNOSTIC, EN_REPARATION et TERMINE sont acceptées ici (tableau des transitions). EN_ATTENTE_PIECE est
+        automatique, PLANIFIE passe par la planification, CLOTURE par la validation, ANNULE par l'annulation.
+        TERMINE : notifie le responsable (`OT_A_VALIDER`). Publie `OtStatutModifie`.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, ADMIN]
+      x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).
+      x-exigences: [MT-04, MT-05, MT-07]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangementStatutRequete' }
+      responses:
+        '200':
+          description: Statut changé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/OtNonAffecte' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+        '409':
+          description: |
+            `TRANSITION_INTERDITE` : passage non prévu depuis le statut actuel ;
+            `PIECES_MANQUANTES` : EN_REPARATION demandé alors qu'une pièce manque ;
+            `COMPTE_RENDU_ABSENT` : TERMINE demandé sans compte rendu (MT-07).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}/pieces-proposees:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    get:
+      tags: [Pieces]
+      operationId: piecesProposees
+      summary: Pièces proposées pour la demande (nomenclature de l'équipement)
+      description: 'Maintenance lit `GET /api/equipements/{id}/nomenclature`. Repli : `disponible = false`, liste vide (nomenclature non proposée) ; l''utilisateur peut toujours choisir dans le catalogue.'
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).
+      x-exigences: [MT-06]
+      responses:
+        '200':
+          description: Proposition (ou repli)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PiecesProposeesDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/OtNonAffecte' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+
+  /api/ot/{id}/besoins-pieces:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    post:
+      tags: [Pieces]
+      operationId: demanderPieces
+      summary: Demander des pièces pour l'OT
+      description: |
+        Possible depuis EN_DIAGNOSTIC ou EN_REPARATION, et depuis PLANIFIE pour un OT préventif.
+        Maintenance enregistre les besoins avec un `demandeId` unique, puis appelle `POST /internal/reservations` du Stock avec la priorité de l'OT.
+        - Réponse du Stock partielle → l'OT passe EN_ATTENTE_PIECE ; `etat = PARTIELLE`.
+        - Réponse complète → `etat = COMPLETE` ; le statut ne change pas.
+        - Stock indisponible (repli Resilience4j) → `202`, `etat = EN_ATTENTE_ENVOI` ; la demande est renvoyée toutes les 5 minutes
+          par une tâche planifiée avec le même `demandeId`.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).
+      x-exigences: [MT-06]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DemandePiecesRequete' }
+      responses:
+        '200':
+          description: Demande traitée par le Stock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandePiecesResultatDto' }
+        '202':
+          description: Demande enregistrée, en attente d'envoi au Stock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemandePiecesResultatDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/OtNonAffecte' }
+        '404':
+          description: '`OT_INTROUVABLE` ; `PIECE_INTROUVABLE` (réponse 404 du Stock)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`STATUT_OT_INCOMPATIBLE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}/compte-rendu:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    put:
+      tags: [OT]
+      operationId: saisirCompteRendu
+      summary: Saisir ou corriger le compte rendu
+      description: |
+        Possible quand l'OT est EN_REPARATION (avant le passage à TERMINE), ou TERMINE avec un compte rendu RENVOYE
+        (correction après renvoi). Le compte rendu passe (ou repasse) A_VALIDER.
+      x-roles: [TECHNICIEN, ADMIN]
+      x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).
+      x-exigences: [MT-07]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompteRenduRequete' }
+      responses:
+        '200':
+          description: Compte rendu enregistré
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompteRenduDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/OtNonAffecte' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+        '409':
+          description: '`STATUT_OT_INCOMPATIBLE` ; `COMPTE_RENDU_VALIDE` : déjà validé, il ne se modifie plus.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}/validation:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    post:
+      tags: [OT]
+      operationId: validerCompteRendu
+      summary: Valider le compte rendu (clôture) ou le renvoyer
+      description: |
+        L'OT doit être TERMINE avec un compte rendu A_VALIDER.
+        VALIDER → compte rendu VALIDE, OT CLOTURE, publie `OtCloture` (le Stock libère les réservations).
+        RENVOYER → compte rendu RENVOYE, l'OT reste TERMINE, commentaire obligatoire, notifie le technicien (`COMPTE_RENDU_RENVOYE`).
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-08]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ValidationRequete' }
+      responses:
+        '200':
+          description: Décision enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `COMMENTAIRE_OBLIGATOIRE` (RENVOYER sans commentaire)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+        '409':
+          description: '`STATUT_OT_INCOMPATIBLE` : OT pas TERMINE ou compte rendu pas A_VALIDER.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/ot/{id}/annulation:
+    parameters:
+      - $ref: '#/components/parameters/OtId'
+    post:
+      tags: [OT]
+      operationId: annulerOt
+      summary: Annuler un OT
+      description: Possible tant que l'OT n'est pas TERMINE. Motif obligatoire (MT-09). Publie `OtAnnule` (le Stock libère les réservations).
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-09]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnulationRequete' }
+      responses:
+        '200':
+          description: OT annulé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtDetailDto' }
+        '400': { $ref: '#/components/responses/ValidationEchouee' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404': { $ref: '#/components/responses/OtIntrouvable' }
+        '409':
+          description: '`STATUT_OT_INCOMPATIBLE` : OT TERMINE, CLOTURE ou déjà ANNULE.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/techniciens:
+    get:
+      tags: [Techniciens]
+      operationId: listerTechniciens
+      summary: Techniciens proposés à la planification
+      description: Utilisateurs du rôle TECHNICIEN lus dans l'annuaire Keycloak avec le jeton de service `gmao-maintenance` (droit view-users), cache de quelques minutes.
+      x-roles: [RESP_MAINTENANCE, ADMIN]
+      x-exigences: [MT-03]
+      responses:
+        '200':
+          description: Techniciens
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TechnicienDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /internal/pannes:
+    get:
+      tags: [Interne]
+      operationId: historiquePannes
+      summary: Historique des pannes d'un équipement
+      description: Appelé par Equipement avec le jeton de l'utilisateur (EQ-06). Tri par date de déclaration décroissante.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-appelants: [equipement-service]
+      x-exigences: [EQ-06]
+      parameters:
+        - name: equipementId
+          in: query
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Pannes de l'équipement et leur OT
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PanneResumeDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 20 }
+    OtId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    ValidationEchouee:
+      description: '`VALIDATION_ECHOUEE` : champ manquant ou invalide ; `details` donne le message de chaque champ.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    OtNonAffecte:
+      description: '`ACCES_REFUSE` (rôle) ou `OT_NON_AFFECTE` : un technicien agit sur un OT qui ne lui est pas affecté.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+    OtIntrouvable:
+      description: '`OT_INTROUVABLE`'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [409] }
+        code: { type: string, examples: [OT_DEJA_EN_COURS] }
+        message: { type: string, examples: ["L'équipement P-102 a déjà un OT en cours : OT-0153."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+          description: Facultatif. VALIDATION_ECHOUEE → message par champ ; OT_DEJA_EN_COURS → { otId, numero }.
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    StatutOT:
+      type: string
+      enum: [CREE, PLANIFIE, EN_DIAGNOSTIC, EN_ATTENTE_PIECE, EN_REPARATION, TERMINE, CLOTURE, ANNULE]
+    TypeOT:
+      type: string
+      enum: [CORRECTIF, PREVENTIF]
+    Gravite:
+      type: string
+      enum: [FAIBLE, MOYENNE, ELEVEE]
+    StatutCompteRendu:
+      type: string
+      enum: [A_VALIDER, VALIDE, RENVOYE]
+    Priorite:
+      type: integer
+      minimum: 1
+      maximum: 3
+      description: 1 = urgente, 2 = normale, 3 = basse.
+
+    PanneRequete:
+      type: object
+      required: [equipementId, description, gravite, avecArret]
+      properties:
+        equipementId: { type: integer, format: int64 }
+        description: { type: string, minLength: 1, maxLength: 2000 }
+        gravite: { $ref: '#/components/schemas/Gravite' }
+        avecArret: { type: boolean }
+
+    PanneDto:
+      type: object
+      required: [id, equipementId, description, gravite, avecArret, dateDeclaration, declarantId]
+      properties:
+        id: { type: integer, format: int64 }
+        equipementId: { type: integer, format: int64 }
+        description: { type: string }
+        gravite: { $ref: '#/components/schemas/Gravite' }
+        avecArret: { type: boolean }
+        dateDeclaration: { type: string, format: date-time }
+        declarantId: { type: string }
+
+    SignalementDto:
+      type: object
+      required: [panne, ot]
+      properties:
+        panne: { $ref: '#/components/schemas/PanneDto' }
+        ot: { $ref: '#/components/schemas/OtResumeDto' }
+
+    OtPreventifRequete:
+      type: object
+      required: [equipementId, description, technicienIds, priorite]
+      properties:
+        equipementId: { type: integer, format: int64 }
+        description: { type: string, minLength: 1, maxLength: 2000 }
+        technicienIds:
+          type: array
+          minItems: 1
+          items: { type: string }
+        priorite: { $ref: '#/components/schemas/Priorite' }
+
+    PlanificationRequete:
+      type: object
+      required: [technicienIds]
+      properties:
+        technicienIds:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: Liste complète des techniciens affectés après l'opération (remplace la précédente).
+        priorite:
+          $ref: '#/components/schemas/Priorite'
+          description: Facultatif ; absent = priorité inchangée.
+
+    ChangementStatutRequete:
+      type: object
+      required: [statut]
+      properties:
+        statut:
+          type: string
+          enum: [EN_DIAGNOSTIC, EN_REPARATION, TERMINE]
+        commentaire: { type: [string, 'null'], maxLength: 1000 }
+
+    DemandePiecesRequete:
+      type: object
+      required: [lignes]
+      properties:
+        lignes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [pieceId, quantite]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              quantite: { type: integer, minimum: 1 }
+
+    LigneResultatDemande:
+      type: object
+      required: [pieceId, quantiteDemandee]
+      properties:
+        pieceId: { type: integer, format: int64 }
+        quantiteDemandee: { type: integer, minimum: 1 }
+        reservationId: { type: [integer, 'null'], format: int64, description: 'Null tant que la demande est en attente d''envoi.' }
+        quantiteReservee: { type: [integer, 'null'], minimum: 0 }
+        quantiteManquante: { type: [integer, 'null'], minimum: 0 }
+
+    DemandePiecesResultatDto:
+      type: object
+      required: [demandeId, etat, otStatut, lignes]
+      properties:
+        demandeId: { type: string, format: uuid }
+        etat:
+          type: string
+          enum: [COMPLETE, PARTIELLE, EN_ATTENTE_ENVOI]
+        otStatut: { $ref: '#/components/schemas/StatutOT' }
+        lignes:
+          type: array
+          items: { $ref: '#/components/schemas/LigneResultatDemande' }
+
+    PiecesProposeesDto:
+      type: object
+      required: [disponible, pieces]
+      properties:
+        disponible: { type: boolean, description: 'false quand l''Equipement Service ne répond pas (repli).' }
+        pieces:
+          type: array
+          items:
+            type: object
+            required: [pieceId, quantiteMontee]
+            properties:
+              pieceId: { type: integer, format: int64 }
+              quantiteMontee: { type: integer, minimum: 1 }
+
+    BesoinPieceDto:
+      type: object
+      required: [id, pieceId, quantite, demandeId, etatEnvoi, dateDemande]
+      properties:
+        id: { type: integer, format: int64 }
+        pieceId: { type: integer, format: int64 }
+        quantite: { type: integer, minimum: 1 }
+        demandeId: { type: string, format: uuid }
+        etatEnvoi:
+          type: string
+          enum: [ENVOYEE, EN_ATTENTE_ENVOI]
+        dateDemande: { type: string, format: date-time }
+
+    CompteRenduRequete:
+      type: object
+      required: [cause, actions]
+      properties:
+        cause: { type: string, minLength: 1, maxLength: 2000 }
+        actions: { type: string, minLength: 1, maxLength: 4000, description: 'Actions menées et pièces utilisées.' }
+
+    CompteRenduDto:
+      type: object
+      required: [id, cause, actions, dateSaisie, statut]
+      properties:
+        id: { type: integer, format: int64 }
+        cause: { type: string }
+        actions: { type: string }
+        dateSaisie: { type: string, format: date-time }
+        statut: { $ref: '#/components/schemas/StatutCompteRendu' }
+        commentaireRenvoi: { type: [string, 'null'] }
+
+    ValidationRequete:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [VALIDER, RENVOYER]
+        commentaire: { type: [string, 'null'], maxLength: 2000, description: 'Obligatoire pour RENVOYER.' }
+
+    AnnulationRequete:
+      type: object
+      required: [motif]
+      properties:
+        motif: { type: string, minLength: 1, maxLength: 1000 }
+
+    HistoriqueStatutDto:
+      type: object
+      required: [statut, dateDebut]
+      properties:
+        statut: { $ref: '#/components/schemas/StatutOT' }
+        dateDebut: { type: string, format: date-time }
+        dateFin: { type: [string, 'null'], format: date-time }
+        utilisateurId: { type: [string, 'null'], description: 'Null pour un changement fait par l''application (EN_ATTENTE_PIECE).' }
+        commentaire: { type: [string, 'null'], description: 'Motif d''annulation, commentaire de renvoi, commentaire libre.' }
+
+    AffectationDto:
+      type: object
+      required: [technicienId, dateAffectation]
+      properties:
+        technicienId: { type: string }
+        dateAffectation: { type: string, format: date-time }
+
+    OtResumeDto:
+      type: object
+      required: [id, numero, type, equipementId, priorite, statut, technicienIds, dateCreation]
+      properties:
+        id: { type: integer, format: int64 }
+        numero: { type: string, examples: [OT-0153] }
+        type: { $ref: '#/components/schemas/TypeOT' }
+        equipementId: { type: integer, format: int64 }
+        panneId: { type: [integer, 'null'], format: int64 }
+        priorite: { $ref: '#/components/schemas/Priorite' }
+        statut: { $ref: '#/components/schemas/StatutOT' }
+        technicienIds:
+          type: array
+          items: { type: string }
+        dateCreation: { type: string, format: date-time }
+        dateCloture: { type: [string, 'null'], format: date-time }
+
+    OtDetailDto:
+      allOf:
+        - $ref: '#/components/schemas/OtResumeDto'
+        - type: object
+          required: [historique, affectations, besoins, piecesManquantes]
+          properties:
+            description: { type: string, description: 'Description de la panne, ou de l''intervention pour un OT préventif.' }
+            panne:
+              oneOf:
+                - $ref: '#/components/schemas/PanneDto'
+                - type: 'null'
+            historique:
+              type: array
+              items: { $ref: '#/components/schemas/HistoriqueStatutDto' }
+            affectations:
+              type: array
+              items: { $ref: '#/components/schemas/AffectationDto' }
+            besoins:
+              type: array
+              items: { $ref: '#/components/schemas/BesoinPieceDto' }
+            piecesManquantes:
+              type: boolean
+              description: Vrai tant qu'une réservation de l'OT est partielle ou qu'une demande est en attente d'envoi (passage EN_REPARATION impossible).
+            compteRendu:
+              oneOf:
+                - $ref: '#/components/schemas/CompteRenduDto'
+                - type: 'null'
+
+    PageOtResumeDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/OtResumeDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    TechnicienDto:
+      type: object
+      required: [id, username, prenom, nom]
+      properties:
+        id: { type: string, description: 'Identifiant Keycloak (sub).' }
+        username: { type: string }
+        prenom: { type: string }
+        nom: { type: string }
+
+    PanneResumeDto:
+      type: object
+      required: [panneId, dateDeclaration, description, gravite, avecArret, otId, otNumero, otStatut]
+      properties:
+        panneId: { type: integer, format: int64 }
+        dateDeclaration: { type: string, format: date-time }
+        description: { type: string }
+        gravite: { $ref: '#/components/schemas/Gravite' }
+        avecArret: { type: boolean }
+        otId: { type: integer, format: int64 }
+        otNumero: { type: string }
+        otStatut: { $ref: '#/components/schemas/StatutOT' }
+        dateCloture: { type: [string, 'null'], format: date-time }

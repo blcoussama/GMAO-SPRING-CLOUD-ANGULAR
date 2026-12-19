@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/stock-mouvements.json",
+  "title": "Topic Kafka stock-mouvements",
+  "description": "Chaque mouvement de stock enregistré (ST-12). Producteur : stock-service. Consommateurs : batch-service (historique de consommation réelle = SORTIE_OT − RETOUR, BT-01 ; date de la dernière sortie pour OT) et analytics-service (valeur du stock, consommation, AN-04). Un mouvement n'est jamais supprimé (traçabilité). Publication AFTER_COMMIT, consommateurs idempotents (eventId), DLT : stock-mouvements.DLT.",
+  "x-canal": {
+    "type": "kafka",
+    "topic": "stock-mouvements",
+    "cle": "pieceId",
+    "producteur": "stock-service",
+    "consommateurs": ["batch-service", "analytics-service"],
+    "topicErreurs": "stock-mouvements.DLT"
+  },
+  "type": "object",
+  "required": ["eventId", "type", "occurredAt", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "type": { "const": "MouvementEnregistre" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "source": { "const": "stock-service" },
+    "payload": { "$ref": "#/$defs/MouvementEnregistre" }
+  },
+  "$defs": {
+    "TypeMouvement": {
+      "type": "string",
+      "enum": ["ENTREE", "SORTIE_OT", "RETOUR", "CORRECTION_INVENTAIRE", "RETOUR_FOURNISSEUR", "MISE_AU_REBUT"]
+    },
+    "MouvementEnregistre": {
+      "type": "object",
+      "required": ["mouvementId", "pieceId", "typeMouvement", "quantite", "variation", "quantitePhysiqueApres", "prixUnitaire", "utilisateurId", "date"],
+      "additionalProperties": false,
+      "properties": {
+        "mouvementId": { "type": "integer", "format": "int64" },
+        "pieceId": { "type": "integer", "format": "int64" },
+        "typeMouvement": { "$ref": "#/$defs/TypeMouvement" },
+        "quantite": { "type": "integer", "minimum": 1, "description": "Quantité du mouvement, toujours positive." },
+        "variation": { "type": "integer", "description": "Effet signé sur le stock physique : + pour ENTREE et RETOUR, − pour SORTIE_OT, RETOUR_FOURNISSEUR et MISE_AU_REBUT, + ou − pour CORRECTION_INVENTAIRE." },
+        "quantitePhysiqueApres": { "type": "integer", "minimum": 0, "description": "Stock physique total de la pièce après le mouvement ; jamais négatif." },
+        "prixUnitaire": { "type": "number", "minimum": 0, "description": "Prix unitaire de la pièce au moment du mouvement (DH), pour la valeur consommée et la valeur du stock." },
+        "otId": { "type": ["integer", "null"], "format": "int64", "description": "Obligatoire pour SORTIE_OT et RETOUR ; null sinon." },
+        "commandeId": { "type": ["integer", "null"], "format": "int64", "description": "Commande reçue, pour ENTREE ; null sinon." },
+        "motif": { "type": ["string", "null"], "description": "Obligatoire pour une sortie hors réservation, une correction d'inventaire, un retour, un retour fournisseur et une mise au rebut." },
+        "utilisateurId": { "type": ["string", "null"], "description": "Identifiant Keycloak de l'auteur ; null pour un mouvement fait par l'application seule." },
+        "date": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "type": "MouvementEnregistre",
+      "occurredAt": "2026-12-16T10:20:00Z",
+      "source": "stock-service",
+      "payload": {
+        "mouvementId": 5012, "pieceId": 12, "typeMouvement": "SORTIE_OT", "quantite": 2, "variation": -2,
+        "quantitePhysiqueApres": 3, "prixUnitaire": 80.00, "otId": 153, "commandeId": null, "motif": null,
+        "utilisateurId": "a1b2c3d4-0000-4000-8000-000000000003", "date": "2026-12-16T10:20:00Z"
+      }
+    }
+  ]
+}

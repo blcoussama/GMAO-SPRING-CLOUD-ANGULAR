@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/reappro-alertes.json",
+  "title": "Topic Kafka reappro-alertes",
+  "description": "Alerte de réapprovisionnement (ST-09). Publiée par stock-service quand : disponible + quantité en commande − quantité manquante des OT en attente ≤ seuil min, condition vérifiée après chaque réservation, sortie, retour, correction d'inventaire, annulation de commande et après chaque calcul mensuel ; jamais si la quantité proposée est nulle ; jamais pour une pièce dont la dernière demande d'achat a été rejetée tant qu'elle n'a pas eu de nouveau mouvement de stock. Consommateurs : achat-service (crée la demande d'achat ou met à jour celle déjà ouverte, AC-01) et analytics-service. Publication AFTER_COMMIT, consommateurs idempotents (eventId), DLT : reappro-alertes.DLT.",
+  "x-canal": {
+    "type": "kafka",
+    "topic": "reappro-alertes",
+    "cle": "pieceId",
+    "producteur": "stock-service",
+    "consommateurs": ["achat-service", "analytics-service"],
+    "topicErreurs": "reappro-alertes.DLT"
+  },
+  "type": "object",
+  "required": ["eventId", "type", "occurredAt", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "type": { "const": "AlerteReappro" },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "source": { "const": "stock-service" },
+    "payload": { "$ref": "#/$defs/AlerteReappro" }
+  },
+  "$defs": {
+    "AlerteReappro": {
+      "type": "object",
+      "required": ["pieceId", "fournisseurId", "prixUnitaire", "delaiApproJours", "quantiteProposee", "urgente", "quantiteDisponible", "quantiteEnCommande", "quantiteManquante", "stockMin", "stockMax"],
+      "additionalProperties": false,
+      "properties": {
+        "pieceId": { "type": "integer", "format": "int64" },
+        "fournisseurId": { "type": "integer", "format": "int64", "description": "Fournisseur principal de la pièce (catalogue, ST-01) : la demande d'achat lui est adressée par défaut." },
+        "prixUnitaire": { "type": "number", "minimum": 0, "description": "Prix du catalogue, repris sur la demande d'achat puis sur la ligne de commande (Achat n'appelle pas Stock)." },
+        "delaiApproJours": { "type": "integer", "minimum": 0, "description": "Délai d'approvisionnement du catalogue, repris sur la demande d'achat : le simulateur fournisseur en déduit la date de livraison." },
+        "quantiteProposee": { "type": "integer", "minimum": 1, "description": "seuil max − (disponible + en commande), jamais inférieure à ce qui manque aux OT en attente et n'est pas déjà en commande." },
+        "urgente": { "type": "boolean", "description": "Vrai quand l'alerte vient d'une réservation partielle, donc d'un OT bloqué." },
+        "otId": { "type": ["integer", "null"], "format": "int64", "description": "OT bloqué à l'origine d'une alerte urgente ; null sinon." },
+        "quantiteDisponible": { "type": "integer", "minimum": 0 },
+        "quantiteEnCommande": { "type": "integer", "minimum": 0 },
+        "quantiteManquante": { "type": "integer", "minimum": 0, "description": "Quantité que les réservations partielles n'ont pas encore obtenue." },
+        "stockMin": { "type": "integer", "minimum": 0 },
+        "stockMax": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "examples": [
+    {
+      "eventId": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
+      "type": "AlerteReappro",
+      "occurredAt": "2026-12-14T09:15:01Z",
+      "source": "stock-service",
+      "payload": {
+        "pieceId": 12, "fournisseurId": 3, "prixUnitaire": 80.00, "delaiApproJours": 2, "quantiteProposee": 4, "urgente": true, "otId": 153,
+        "quantiteDisponible": 0, "quantiteEnCommande": 0, "quantiteManquante": 1, "stockMin": 0, "stockMax": 4
+      }
+    }
+  ]
+}

@@ -50,6 +50,8 @@ services/
   batch-service/          Calcul mensuel des seuils            (port 8085)
   analytics-service/      Indicateurs                          (port 8086)
   notification-service/   Notifications                        (port 8087)
+docs/
+  contrats/               Contrats d'API (OpenAPI) et d'événements (JSON Schema)
 ```
 
 ## Démarrage

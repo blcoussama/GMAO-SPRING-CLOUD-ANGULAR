@@ -1,0 +1,271 @@
+openapi: 3.1.0
+info:
+  title: Batch Service — contrat d'API
+  version: 1.0.0
+  description: |
+    Calcul mensuel (classification ABC, seuils, pièces dormantes) et paramètres de calcul (BT-01 à BT-07). Port 8085, base `batch_db`.
+
+    - Chemins `/api/**` : exposés par la Gateway (http://localhost:8080), même chemin dans le contrôleur.
+    - Chemins `/internal/**` : OpenFeign uniquement (nom Eureka `batch-service`), jamais routés par la Gateway.
+    - Jeton JWT Keycloak obligatoire ; `x-roles` = rôles acceptés ; `x-comptes-service` = clients de service qui appellent sans utilisateur connecté.
+    - Erreurs : format `Erreur` ; listes paginées `{ content, page }` (`?page=`, `?size=`).
+
+    Le calcul : `classificationAbcJob`, `recalculSeuilsJob`, `piecesDormantesJob`, puis, si les trois ont réussi,
+    envoi des résultats au Stock (`PUT /internal/pieces/parametres`). Lancement le 1er du mois à 02:00 (Africa/Casablanca) ou à la demande.
+    Échec → anciens seuils conservés, notification urgente `CALCUL_MENSUEL_ECHEC` à l'administrateur.
+servers:
+  - url: http://localhost:8080
+    description: Gateway (chemins /api/**)
+  - url: http://batch-service:8085
+    description: Accès direct d'un service à l'autre (chemins /internal/**)
+security:
+  - jwt: []
+tags:
+  - name: CalculMensuel
+  - name: Parametres
+  - name: Interne
+
+paths:
+  /api/batch/calcul-mensuel/lancer:
+    post:
+      tags: [CalculMensuel]
+      operationId: lancerCalculMensuel
+      summary: Lancer le calcul mensuel à la main
+      description: Lancement asynchrone ; la réponse donne l'exécution créée (statut EN_COURS). Le mois analysé est le mois précédent la date de lancement.
+      x-roles: [ADMIN]
+      x-exigences: [BT-05]
+      responses:
+        '202':
+          description: Calcul lancé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecutionDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '409':
+          description: '`CALCUL_DEJA_EN_COURS`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /api/batch/executions:
+    get:
+      tags: [CalculMensuel]
+      operationId: listerExecutions
+      summary: Historique des exécutions du calcul mensuel
+      description: Date, durée, réussite ou échec, détail par job (métadonnées Spring Batch dans batch_db). Tri par date de début décroissante.
+      x-roles: [ADMIN]
+      x-exigences: [BT-05]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Page d'exécutions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageExecutionDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/batch/parametres:
+    get:
+      tags: [Parametres]
+      operationId: lireParametres
+      summary: Lire les paramètres de calcul
+      x-roles: [RESP_MAINTENANCE, MAGASINIER, ADMIN]
+      x-exigences: [BT-07]
+      responses:
+        '200':
+          description: Tous les paramètres
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ParametreDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+    put:
+      tags: [Parametres]
+      operationId: modifierParametres
+      summary: Modifier des paramètres de calcul
+      description: Seules les clés envoyées changent. Valeur contrôlée selon le type de la clé ; tout ou rien. Prises en compte au calcul suivant.
+      x-roles: [ADMIN]
+      x-exigences: [BT-07]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/ParametreRequete' }
+      responses:
+        '200':
+          description: Tous les paramètres après modification
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ParametreDto' }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `PARAMETRE_INVALIDE` (valeur hors type ou hors bornes, ex. limite A ≥ limite B) ; `details.cle`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+        '404':
+          description: '`PARAMETRE_INCONNU` ; `details.cle`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+
+  /internal/parametres:
+    get:
+      tags: [Interne]
+      operationId: lireParametresInterne
+      summary: Lire des paramètres (appel entre services)
+      description: 'Appelé par Maintenance, toutes les heures, pour le délai de rappel (`maintenance.delai-rappel-attente-heures`), jeton `gmao-maintenance`. Repli côté Maintenance : 24 h.'
+      x-roles: [RESP_MAINTENANCE, MAGASINIER, ADMIN, SERVICE]
+      x-comptes-service: [gmao-maintenance]
+      x-appelants: [maintenance-service]
+      x-exigences: [NT-01]
+      parameters:
+        - name: cle
+          in: query
+          description: Clés voulues (paramètre répété) ; absent = toutes.
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+      responses:
+        '200':
+          description: Paramètres demandés
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ParametreDto' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+components:
+  securitySchemes:
+    jwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Jeton Keycloak (realm gmao). Rôles lus dans realm_access.roles.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 20 }
+
+  responses:
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (réponse de Spring Security, sans corps garanti).
+    AccesRefuse:
+      description: '`ACCES_REFUSE` : le rôle ne permet pas cette action.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erreur' }
+
+  schemas:
+    Erreur:
+      type: object
+      required: [status, code, message, timestamp]
+      properties:
+        status: { type: integer, examples: [409] }
+        code: { type: string, examples: [CALCUL_DEJA_EN_COURS] }
+        message: { type: string, examples: ["Un calcul mensuel est déjà en cours."] }
+        timestamp: { type: string, format: date-time }
+        details:
+          type: object
+          additionalProperties: true
+
+    PageInfo:
+      type: object
+      required: [size, number, totalElements, totalPages]
+      properties:
+        size: { type: integer }
+        number: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+
+    StatutExecution:
+      type: string
+      enum: [EN_COURS, REUSSIE, ECHOUEE]
+      description: Correspondance avec Spring Batch — STARTING / STARTED → EN_COURS ; COMPLETED → REUSSIE ; FAILED / STOPPED / ABANDONED → ECHOUEE.
+
+    ExecutionJobDto:
+      type: object
+      required: [nom, statut, lus, ecrits, ignores]
+      properties:
+        nom:
+          type: string
+          enum: [classificationAbcJob, recalculSeuilsJob, piecesDormantesJob, envoiResultatsStock]
+        statut: { $ref: '#/components/schemas/StatutExecution' }
+        lus: { type: integer, minimum: 0 }
+        ecrits: { type: integer, minimum: 0 }
+        ignores: { type: integer, minimum: 0, description: 'Pièces en erreur ignorées (skip, 10 au plus par job).' }
+
+    ExecutionDto:
+      type: object
+      required: [id, declenchement, periode, statut, dateDebut, jobs]
+      properties:
+        id: { type: integer, format: int64 }
+        declenchement:
+          type: string
+          enum: [PLANIFIE, MANUEL]
+        auteurId: { type: [string, 'null'], description: 'Administrateur, pour un lancement manuel.' }
+        periode: { type: string, pattern: '^\d{4}-\d{2}$', description: 'Dernier mois de la période analysée (YearMonth).' }
+        statut: { $ref: '#/components/schemas/StatutExecution' }
+        dateDebut: { type: string, format: date-time }
+        dateFin: { type: [string, 'null'], format: date-time }
+        dureeSecondes: { type: [integer, 'null'], minimum: 0 }
+        messageErreur: { type: [string, 'null'] }
+        nouvellesPiecesDormantes: { type: [integer, 'null'], minimum: 0 }
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/ExecutionJobDto' }
+
+    PageExecutionDto:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/ExecutionDto' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+
+    ParametreRequete:
+      type: object
+      required: [cle, valeur]
+      properties:
+        cle: { type: string }
+        valeur: { type: string, description: 'Valeur en texte, contrôlée selon le type de la clé.' }
+
+    ParametreDto:
+      type: object
+      required: [cle, valeur, type, description]
+      description: |
+        Clés et valeurs par défaut :
+        `calcul.cron` = `0 0 2 1 * *` (CRON) · `calcul.periode-mois` = 12 · `calcul.historique-minimum-mois` = 3 ·
+        `abc.limite-a` = 80 · `abc.limite-b` = 95 (pourcentages cumulés) ·
+        `matrice.z.<criticité>.<classe>` (DECIMAL) : 1.A = 2.05, 1.B = 2.05, 1.C = 2.33, 2.A = 1.65, 2.B = 1.65, 2.C = 2.05, 3.A = 0, 3.B = 1.28, 3.C = 1.65 ·
+        `seuils.periode-revue-jours` = 30 · `dormance.duree-mois` = 12 · `dormance.rotation-lente-max-sorties` = 2 ·
+        `maintenance.delai-rappel-attente-heures` = 24.
+      properties:
+        cle: { type: string, examples: [abc.limite-a] }
+        valeur: { type: string, examples: ['80'] }
+        type:
+          type: string
+          enum: [ENTIER, DECIMAL, CRON]
+        description: { type: string, examples: [Limite de la classe A (pourcentage cumulé de la valeur consommée)] }

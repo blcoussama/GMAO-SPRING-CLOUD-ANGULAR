@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gmao.local/contrats/evenements/commandes-confirmations.json",
+  "title": "Exchange RabbitMQ commandes-confirmations",
+  "description": "Confirmation d'une commande par le fournisseur, avec sa date de livraison (AC-04). Producteur : le simulateur fournisseur (achat-service, gmao.simulateur-fournisseur.actif=true). Consommateur : achat-service, qui passe la commande ENVOYEE → CONFIRMEE et enregistre dateLivraisonPrevue (base du suivi des retards, AC-06). Une confirmation pour une commande déjà annulée, reçue ou confirmée est ignorée. File durable achat.confirmation.queue, liée à achat.confirmation.queue.dlq ; accusé de traitement après traitement réussi ; messageId déjà traité → ignoré.",
+  "x-canal": {
+    "type": "rabbitmq",
+    "exchange": "commandes-confirmations",
+    "typeExchange": "direct",
+    "cleRoutage": "commande.confirmee",
+    "file": "achat.confirmation.queue",
+    "fileRejet": "achat.confirmation.queue.dlq",
+    "producteur": "simulateur fournisseur (achat-service)",
+    "consommateur": "achat-service"
+  },
+  "type": "object",
+  "required": ["messageId", "occurredAt", "commandeId", "numero", "dateLivraisonPrevue"],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": { "type": "string", "format": "uuid" },
+    "occurredAt": { "type": "string", "format": "date-time", "description": "Instant de la confirmation." },
+    "commandeId": { "type": "integer", "format": "int64" },
+    "numero": { "type": "string" },
+    "dateLivraisonPrevue": { "type": "string", "format": "date", "description": "Date de livraison confirmée (LocalDate)." }
+  },
+  "examples": [
+    {
+      "messageId": "3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f",
+      "occurredAt": "2026-12-14T09:40:05Z",
+      "commandeId": 42,
+      "numero": "CMD-0042",
+      "dateLivraisonPrevue": "2026-12-16"
+    }
+  ]
+}
