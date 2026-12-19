@@ -1,0 +1,49 @@
+name: Anomalie
+description: Un comportement incorrect à corriger
+labels: ["fix"]
+body:
+  - type: dropdown
+    id: service
+    attributes:
+      label: Partie concernée
+      options:
+        - equipement-service
+        - maintenance-service
+        - stock-service
+        - achat-service
+        - batch-service
+        - analytics-service
+        - notification-service
+        - Config Server / Eureka / API Gateway
+        - Interface Angular
+        - Docker / Keycloak
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Ce qui ne va pas.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduire
+    attributes:
+      label: Étapes pour reproduire
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: attendu
+    attributes:
+      label: Résultat attendu
+    validations:
+      required: true
+  - type: textarea
+    id: obtenu
+    attributes:
+      label: Résultat obtenu
+      description: Message d'erreur, extrait de journal, capture.
+    validations:
+      required: true

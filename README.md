@@ -33,7 +33,42 @@ Microservices **Spring Boot / Spring Cloud** et interface **Angular**.
 
 ## Stack
 
-Java 21 · Spring Boot 3 · Spring Cloud · Spring Batch · PostgreSQL · Kafka · RabbitMQ · Keycloak · Angular · Docker
+Java 21 · Spring Boot 4.1 · Spring Cloud 2025.1 · Spring Batch · PostgreSQL · Kafka · RabbitMQ · Keycloak · Angular · Docker
+
+## Structure du dépôt
+
+```
+infrastructure/
+  config-server/          Configuration centralisée            (port 8888)
+  eureka-server/          Annuaire des services                (port 8761)
+  api-gateway/            Point d'entrée unique                (port 8080)
+services/
+  equipement-service/     Équipements, criticité, nomenclature (port 8081)
+  maintenance-service/    Pannes et ordres de travail          (port 8082)
+  stock-service/          Stock, réservations, mouvements      (port 8083)
+  achat-service/          Demandes d'achat, commandes          (port 8084)
+  batch-service/          Calcul mensuel des seuils            (port 8085)
+  analytics-service/      Indicateurs                          (port 8086)
+  notification-service/   Notifications                        (port 8087)
+```
+
+## Démarrage
+
+**Prérequis** : Java 21. Maven n'est pas nécessaire : le Maven Wrapper (`./mvnw`) télécharge la bonne version.
+
+Construire tous les modules :
+
+```bash
+./mvnw verify
+```
+
+Lancer un module, par exemple le service du stock :
+
+```bash
+./mvnw -pl services/stock-service spring-boot:run
+```
+
+Sous Windows, remplacer `./mvnw` par `mvnw.cmd`.
 
 ## Licence
 
