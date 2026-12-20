@@ -1,0 +1,131 @@
+# Infrastructure locale de la GMAO : PostgreSQL, Kafka, Kafka UI, RabbitMQ, Keycloak.
+# Les services Spring et le front s'ajouteront à ce fichier plus tard ;
+# en attendant, chaque service se lance depuis l'IDE contre ces conteneurs.
+# Démarrage : docker compose up -d (depuis ce dossier, avec un fichier .env
+# copié de .env.example).
+
+name: gmao
+
+services:
+
+  # Un seul serveur PostgreSQL, 8 bases créées par postgres/init.sql
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?à définir dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env}
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # En TCP et sur keycloak_db : ne réussit qu'une fois init.sql exécuté
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d keycloak_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Kafka en mode KRaft (sans ZooKeeper), un seul nœud broker + contrôleur
+  kafka:
+    image: apache/kafka:4.1.0
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # INTERNE : kafka:9092 pour les conteneurs ; EXTERNE : localhost:9092 pour l'IDE
+      KAFKA_LISTENERS: INTERNE://:9092,EXTERNE://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNE://kafka:9092,EXTERNE://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNE:PLAINTEXT,EXTERNE:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Un seul nœud : facteur de réplication 1 pour les topics internes
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "9092:19092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  # Interface web pour voir les topics et leurs messages
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.2.0
+    environment:
+      KAFKA_CLUSTERS_0_NAME: gmao
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      - "8090:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # RabbitMQ avec sa console d'administration (port 15672)
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    # Nom d'hôte fixe : RabbitMQ range ses données sous le nom du nœud
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?à définir dans .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?à définir dans .env}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  # Keycloak, sur la base keycloak_db ; le realm gmao est importé dans une tâche suivante
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.0
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: ${POSTGRES_USER:?à définir dans .env}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env}
+      # Adresse publique fixe : l'émetteur des jetons est toujours
+      # http://localhost:8180/realms/gmao, vu du navigateur comme des services
+      KC_HOSTNAME: http://localhost:8180
+      KC_HTTP_PORT: 8180
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?à définir dans .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?à définir dans .env}
+    ports:
+      - "8180:8180"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # L'image n'a ni curl ni wget : requête HTTP en bash sur le port de gestion (9000)
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'HTTP/1.1 200' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+volumes:
+  postgres-data:
+  kafka-data:
+  rabbitmq-data:

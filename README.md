@@ -42,6 +42,7 @@ infrastructure/
   config-server/          Configuration centralisée            (port 8888)
   eureka-server/          Annuaire des services                (port 8761)
   api-gateway/            Point d'entrée unique                (port 8080)
+  docker/                 Infrastructure locale (Docker Compose)
 services/
   equipement-service/     Équipements, criticité, nomenclature (port 8081)
   maintenance-service/    Pannes et ordres de travail          (port 8082)
@@ -52,6 +53,42 @@ services/
   notification-service/   Notifications                        (port 8087)
 docs/
   contrats/               Contrats d'API (OpenAPI) et d'événements (JSON Schema)
+```
+
+## Infrastructure locale
+
+PostgreSQL, Kafka, RabbitMQ et Keycloak tournent dans des conteneurs Docker ; les services, lancés depuis l'IDE, s'y connectent.
+
+**Prérequis** : Docker avec Docker Compose v2. Le port 5432 doit être libre (arrêter un PostgreSQL local s'il y en a un).
+
+Première fois : créer le fichier des variables, puis y remplacer chaque `changer-moi` par un mot de passe (ce fichier `.env` n'est jamais versionné) :
+
+```bash
+cd infrastructure/docker
+cp .env.example .env
+```
+
+Démarrer et arrêter, depuis `infrastructure/docker` :
+
+```bash
+docker compose up -d     # démarre les conteneurs en arrière-plan
+docker compose ps        # chaque conteneur doit passer à « healthy » (environ une minute)
+docker compose down      # arrête les conteneurs ; les données sont conservées
+docker compose down -v   # arrête et efface aussi les données (bases, topics, files)
+```
+
+| Composant | Adresse | Compte |
+| --- | --- | --- |
+| PostgreSQL | `localhost:5432` | `POSTGRES_USER` / `POSTGRES_PASSWORD` |
+| Kafka | `localhost:9092` (`kafka:9092` depuis un conteneur) | — |
+| Kafka UI | http://localhost:8090 | — |
+| RabbitMQ | `localhost:5672`, console http://localhost:15672 | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` |
+| Keycloak | http://localhost:8180 | `KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` |
+
+PostgreSQL contient une base par service (`equipement_db`, `maintenance_db`, `stock_db`, `achat_db`, `batch_db`, `analytics_db`, `notification_db`) et `keycloak_db`. Elles sont créées par `postgres/init.sql` au premier démarrage, quand le volume de données est vide : après une modification de ce script, le rejouer avec `docker compose down -v` puis `docker compose up -d`. Pour lister les bases :
+
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "\l"'
 ```
 
 ## Démarrage
