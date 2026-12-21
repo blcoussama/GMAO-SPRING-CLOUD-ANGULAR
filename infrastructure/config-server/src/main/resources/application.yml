@@ -10,4 +10,14 @@ spring:
     config:
       server:
         native:
+          # Dossier de configuration des services, embarqué dans le jar (src/main/resources/config)
           search-locations: classpath:/config
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  tracing:
+    sampling:
+      probability: 1.0

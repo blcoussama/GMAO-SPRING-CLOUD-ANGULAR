@@ -1,0 +1,36 @@
+# Configuration commune à tous les services : profil par défaut (services lancés depuis l'IDE).
+# Aucun secret ici : seulement des références à des variables d'environnement.
+
+# Adresses de l'infrastructure, redéfinies par application-docker.yml
+gmao:
+  hosts:
+    eureka: localhost
+    postgres: localhost
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://${gmao.hosts.eureka}:8761/eureka/
+    # Le statut envoyé à Eureka suit /actuator/health
+    healthcheck:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+  info:
+    env:
+      enabled: true
+  tracing:
+    sampling:
+      # Toutes les requêtes reçoivent un traceId (10 % par défaut)
+      probability: 1.0
+
+info:
+  application:
+    name: ${spring.application.name}

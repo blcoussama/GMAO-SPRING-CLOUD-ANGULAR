@@ -1,0 +1,8 @@
+server:
+  port: 8083
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${gmao.hosts.postgres}:5432/stock_db
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}

@@ -1,0 +1,11 @@
+server:
+  port: 8761
+
+eureka:
+  client:
+    # L'annuaire ne s'enregistre pas lui-même
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # Avec peu d'instances, l'auto-préservation garderait affichés des services arrêtés
+    enable-self-preservation: false
