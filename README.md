@@ -101,11 +101,23 @@ Construire tous les modules :
 ./mvnw verify
 ```
 
-Lancer un module, par exemple le service du stock :
+Les services lisent leur configuration dans Config Server et s'enregistrent dans Eureka. Les lancer dans cet ordre, chacun dans son terminal, depuis la racine du dépôt :
 
 ```bash
-./mvnw -pl services/stock-service spring-boot:run
+./mvnw -pl infrastructure/config-server spring-boot:run   # 1. configuration centralisée
+./mvnw -pl infrastructure/eureka-server spring-boot:run   # 2. annuaire des services
+./mvnw -pl services/stock-service spring-boot:run         # 3. puis la Gateway et les services utiles
 ```
+
+Un service lancé sans Config Server s'arrête au démarrage. La configuration est dans `infrastructure/config-server/src/main/resources/config/` : `application.yml` (commun), un fichier par service et `application-docker.yml` (profil `docker`, noms des conteneurs). Elle ne contient aucun secret, seulement des références à des variables d'environnement (`${DB_PASSWORD}`).
+
+| Adresse | Contenu |
+| --- | --- |
+| http://localhost:8888/stock-service/default | Configuration servie à un service (ici le stock, profil par défaut) |
+| http://localhost:8761 | Console Eureka : services enregistrés et leur état |
+| `http://localhost:<port>/actuator/health` | État de santé d'un service (`/actuator/info` : son nom) |
+
+Chaque ligne de journal liée à une requête porte son `traceId` et son `spanId`, pour suivre une même demande d'un service à l'autre.
 
 Sous Windows, remplacer `./mvnw` par `mvnw.cmd`.
 

@@ -1,0 +1,7 @@
+server:
+  port: 8080
+
+spring:
+  reactor:
+    # Gateway réactive : le traceId suit la requête d'un thread à l'autre
+    context-propagation: auto

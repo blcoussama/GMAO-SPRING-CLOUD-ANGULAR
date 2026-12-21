@@ -1,0 +1,12 @@
+# Configuration des tests : masque src/main/resources/application.yml pour démarrer sans Config Server
+spring:
+  application:
+    name: eureka-server
+  cloud:
+    config:
+      enabled: false
+
+eureka:
+  client:
+    register-with-eureka: false
+    fetch-registry: false

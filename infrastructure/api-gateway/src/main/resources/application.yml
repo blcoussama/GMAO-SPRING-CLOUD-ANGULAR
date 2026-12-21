@@ -1,6 +1,6 @@
-server:
-  port: 8080
-
 spring:
   application:
     name: api-gateway
+  config:
+    # La configuration (port, Eureka, supervision) est servie par Config Server
+    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}

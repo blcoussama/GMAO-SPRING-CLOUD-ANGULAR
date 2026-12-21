@@ -1,6 +1,6 @@
-server:
-  port: 8085
-
 spring:
   application:
     name: batch-service
+  config:
+    # La configuration (port, base, Eureka, supervision) est servie par Config Server
+    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}

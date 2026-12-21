@@ -1,0 +1,10 @@
+# Profil docker : les services tournent dans des conteneurs et se joignent par leur nom.
+gmao:
+  hosts:
+    eureka: eureka-server
+    postgres: postgres
+
+eureka:
+  instance:
+    # Dans Docker, l'adresse IP du conteneur est plus fiable que son nom de machine
+    prefer-ip-address: true
