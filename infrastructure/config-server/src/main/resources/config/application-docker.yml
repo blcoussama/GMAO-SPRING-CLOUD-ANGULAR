@@ -3,6 +3,7 @@ gmao:
   hosts:
     eureka: eureka-server
     postgres: postgres
+    keycloak: keycloak
 
 eureka:
   instance:

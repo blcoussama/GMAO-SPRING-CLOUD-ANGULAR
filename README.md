@@ -130,7 +130,7 @@ Le jeton d'accès dure 5 minutes. Son émetteur (`iss`) est toujours `http://loc
 )
 ```
 
-**Jeton de test d'un utilisateur** : console d'administration (http://localhost:8180, compte `KEYCLOAK_ADMIN_USER`), realm `gmao`, *Clients* → `gmao-front` → onglet *Client scopes* → *Evaluate* : choisir l'utilisateur, puis *Generated access token*.
+**Jeton de test d'un utilisateur** : dans une fenêtre de navigation privée, ouvrir les outils de développement (F12, onglet *Réseau*), se connecter avec un compte de démonstration sur http://localhost:8180/realms/gmao/account, puis copier la valeur `access_token` dans la réponse de la requête `token`. L'écran *Evaluate* de la console d'administration (*Clients* → `gmao-front` → *Client scopes*) montre seulement le contenu d'un jeton, pas le jeton lui-même.
 
 ## Démarrage
 
@@ -156,6 +156,7 @@ Un service lancé sans Config Server s'arrête au démarrage. La configuration e
 | --- | --- |
 | http://localhost:8888/stock-service/default | Configuration servie à un service (ici le stock, profil par défaut) |
 | http://localhost:8761 | Console Eureka : services enregistrés et leur état |
+| `http://localhost:8080/api/...` | API Gateway : point d'entrée de l'interface, jeton exigé (voir `infrastructure/api-gateway/README.md`) |
 | `http://localhost:<port>/actuator/health` | État de santé d'un service (`/actuator/info` : son nom) |
 
 Chaque ligne de journal liée à une requête porte son `traceId` et son `spanId`, pour suivre une même demande d'un service à l'autre.

@@ -6,6 +6,17 @@ gmao:
   hosts:
     eureka: localhost
     postgres: localhost
+    keycloak: localhost
+
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Émetteur attendu dans chaque jeton (claim iss) : adresse publique de Keycloak, identique partout
+          issuer-uri: http://localhost:8180/realms/gmao
+          # Clés de vérification lues par l'adresse interne (localhost depuis l'IDE, keycloak dans Docker)
+          jwk-set-uri: http://${gmao.hosts.keycloak}:8180/realms/gmao/protocol/openid-connect/certs
 
 eureka:
   client:
