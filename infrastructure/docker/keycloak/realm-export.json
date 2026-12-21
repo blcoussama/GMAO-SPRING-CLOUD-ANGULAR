@@ -1,0 +1,164 @@
+{
+  "realm": "gmao",
+  "displayName": "GMAO",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["fr"],
+  "defaultLocale": "fr",
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      { "name": "TECHNICIEN", "description": "Exécute les ordres de travail qui lui sont affectés" },
+      { "name": "RESP_MAINTENANCE", "description": "Planifie et valide les ordres de travail" },
+      { "name": "MAGASINIER", "description": "Gère le stock de pièces de rechange" },
+      { "name": "ADMIN", "description": "Administre l'application" },
+      { "name": "SERVICE", "description": "Appels entre services sans utilisateur connecté (comptes de service seulement)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "gmao-front",
+      "name": "Interface GMAO",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "http://localhost:4200",
+      "baseUrl": "/",
+      "redirectUris": ["http://localhost:4200/*"],
+      "webOrigins": ["http://localhost:4200"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4200/*"
+      }
+    },
+    {
+      "clientId": "gmao-batch",
+      "name": "Batch Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GMAO_BATCH_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "gmao-maintenance",
+      "name": "Maintenance Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GMAO_MAINTENANCE_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "gmao-analytics",
+      "name": "Analytics Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GMAO_ANALYTICS_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "gmao-notification",
+      "name": "Notification Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${GMAO_NOTIFICATION_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "technicien",
+      "enabled": true,
+      "firstName": "${DEMO_TECHNICIEN_FIRSTNAME}",
+      "lastName": "${DEMO_TECHNICIEN_LASTNAME}",
+      "email": "${DEMO_TECHNICIEN_EMAIL}",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${DEMO_TECHNICIEN_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-gmao", "TECHNICIEN"]
+    },
+    {
+      "username": "responsable",
+      "enabled": true,
+      "firstName": "${DEMO_RESPONSABLE_FIRSTNAME}",
+      "lastName": "${DEMO_RESPONSABLE_LASTNAME}",
+      "email": "${DEMO_RESPONSABLE_EMAIL}",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${DEMO_RESPONSABLE_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-gmao", "RESP_MAINTENANCE"]
+    },
+    {
+      "username": "magasinier",
+      "enabled": true,
+      "firstName": "${DEMO_MAGASINIER_FIRSTNAME}",
+      "lastName": "${DEMO_MAGASINIER_LASTNAME}",
+      "email": "${DEMO_MAGASINIER_EMAIL}",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${DEMO_MAGASINIER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-gmao", "MAGASINIER"]
+    },
+    {
+      "username": "admin",
+      "enabled": true,
+      "firstName": "${DEMO_ADMIN_FIRSTNAME}",
+      "lastName": "${DEMO_ADMIN_LASTNAME}",
+      "email": "${DEMO_ADMIN_EMAIL}",
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${DEMO_ADMIN_PASSWORD}", "temporary": false }],
+      "realmRoles": ["default-roles-gmao", "ADMIN"]
+    },
+    {
+      "username": "service-account-gmao-batch",
+      "enabled": true,
+      "serviceAccountClientId": "gmao-batch",
+      "realmRoles": ["default-roles-gmao", "ADMIN"]
+    },
+    {
+      "username": "service-account-gmao-maintenance",
+      "enabled": true,
+      "serviceAccountClientId": "gmao-maintenance",
+      "realmRoles": ["default-roles-gmao", "SERVICE"],
+      "clientRoles": { "realm-management": ["view-users"] }
+    },
+    {
+      "username": "service-account-gmao-analytics",
+      "enabled": true,
+      "serviceAccountClientId": "gmao-analytics",
+      "realmRoles": ["default-roles-gmao", "SERVICE"]
+    },
+    {
+      "username": "service-account-gmao-notification",
+      "enabled": true,
+      "serviceAccountClientId": "gmao-notification",
+      "realmRoles": ["default-roles-gmao"],
+      "clientRoles": { "realm-management": ["view-users"] }
+    }
+  ]
+}

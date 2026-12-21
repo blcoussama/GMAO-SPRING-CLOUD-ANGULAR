@@ -61,7 +61,7 @@ PostgreSQL, Kafka, RabbitMQ et Keycloak tournent dans des conteneurs Docker ; le
 
 **Prérequis** : Docker avec Docker Compose v2. Le port 5432 doit être libre (arrêter un PostgreSQL local s'il y en a un).
 
-Première fois : créer le fichier des variables, puis y remplacer chaque `changer-moi` par un mot de passe (ce fichier `.env` n'est jamais versionné) :
+Première fois : créer le fichier des variables, puis y remplacer chaque `changer-moi` (mots de passe, secrets des clients Keycloak) et les adresses e-mail de démonstration (ce fichier `.env` n'est jamais versionné) :
 
 ```bash
 cd infrastructure/docker
@@ -90,6 +90,47 @@ PostgreSQL contient une base par service (`equipement_db`, `maintenance_db`, `st
 ```bash
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "\l"'
 ```
+
+### Keycloak : realm `gmao`
+
+Le realm `gmao` (`keycloak/realm-export.json`) est importé automatiquement au premier démarrage de Keycloak. Le fichier ne contient aucun secret : les secrets des clients, les mots de passe et les adresses e-mail des comptes de démonstration sont lus dans `.env`. L'import est ignoré si le realm existe déjà : après une modification du fichier, repartir de zéro avec `docker compose down -v` puis `docker compose up -d`.
+
+| Compte de démonstration | Rôle | Variables (`.env`) |
+| --- | --- | --- |
+| `technicien` | `TECHNICIEN` | `DEMO_TECHNICIEN_PASSWORD`, `DEMO_TECHNICIEN_EMAIL` |
+| `responsable` | `RESP_MAINTENANCE` | `DEMO_RESPONSABLE_PASSWORD`, `DEMO_RESPONSABLE_EMAIL` |
+| `magasinier` | `MAGASINIER` | `DEMO_MAGASINIER_PASSWORD`, `DEMO_MAGASINIER_EMAIL` |
+| `admin` | `ADMIN` | `DEMO_ADMIN_PASSWORD`, `DEMO_ADMIN_EMAIL` |
+
+Le prénom et le nom affichés de chaque compte sont lus dans `DEMO_<ROLE>_FIRSTNAME` et `DEMO_<ROLE>_LASTNAME`.
+
+Chaque compte peut se connecter sur http://localhost:8180/realms/gmao/account.
+
+| Client | Type | Rôles |
+| --- | --- | --- |
+| `gmao-front` | Public, Authorization Code + PKCE, `http://localhost:4200` | Ceux de l'utilisateur connecté |
+| `gmao-batch` | Confidentiel, client credentials (`GMAO_BATCH_CLIENT_SECRET`) | `ADMIN` |
+| `gmao-maintenance` | Confidentiel, client credentials (`GMAO_MAINTENANCE_CLIENT_SECRET`) | `SERVICE`, lecture de l'annuaire (`view-users`) |
+| `gmao-analytics` | Confidentiel, client credentials (`GMAO_ANALYTICS_CLIENT_SECRET`) | `SERVICE` |
+| `gmao-notification` | Confidentiel, client credentials (`GMAO_NOTIFICATION_CLIENT_SECRET`) | Lecture de l'annuaire (`view-users`) |
+
+Le jeton d'accès dure 5 minutes. Son émetteur (`iss`) est toujours `http://localhost:8180/realms/gmao`, que Keycloak soit joint par `localhost:8180` ou par `keycloak:8180` depuis un conteneur.
+
+**Jeton de test d'un client de service**, depuis `infrastructure/docker` (nécessite `jq`) :
+
+```bash
+(
+  set -a; source .env; set +a   # variables de .env, limitées à ce bloc
+  curl -s http://localhost:8180/realms/gmao/protocol/openid-connect/token \
+    -d grant_type=client_credentials \
+    -d client_id=gmao-batch \
+    -d client_secret="$GMAO_BATCH_CLIENT_SECRET" \
+    | jq -r .access_token \
+    | jq -R 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | {iss, azp, realm_access, resource_access}'
+)
+```
+
+**Jeton de test d'un utilisateur** : console d'administration (http://localhost:8180, compte `KEYCLOAK_ADMIN_USER`), realm `gmao`, *Clients* → `gmao-front` → onglet *Client scopes* → *Evaluate* : choisir l'utilisateur, puis *Generated access token*.
 
 ## Démarrage
 
