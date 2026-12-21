@@ -96,10 +96,12 @@ services:
       retries: 10
       start_period: 20s
 
-  # Keycloak, sur la base keycloak_db ; le realm gmao est importé dans une tâche suivante
+  # Keycloak, sur la base keycloak_db. Le realm gmao (keycloak/realm-export.json)
+  # est importé au démarrage s'il n'existe pas encore : après une modification
+  # du fichier, repartir d'une base vide (docker compose down -v).
   keycloak:
     image: quay.io/keycloak/keycloak:26.4.0
-    command: start-dev
+    command: start-dev --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
@@ -112,8 +114,31 @@ services:
       KC_HEALTH_ENABLED: "true"
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?à définir dans .env}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?à définir dans .env}
+      # Valeurs injectées dans realm-export.json à l'import (placeholders ${...})
+      GMAO_BATCH_CLIENT_SECRET: ${GMAO_BATCH_CLIENT_SECRET:?à définir dans .env}
+      GMAO_MAINTENANCE_CLIENT_SECRET: ${GMAO_MAINTENANCE_CLIENT_SECRET:?à définir dans .env}
+      GMAO_ANALYTICS_CLIENT_SECRET: ${GMAO_ANALYTICS_CLIENT_SECRET:?à définir dans .env}
+      GMAO_NOTIFICATION_CLIENT_SECRET: ${GMAO_NOTIFICATION_CLIENT_SECRET:?à définir dans .env}
+      DEMO_TECHNICIEN_PASSWORD: ${DEMO_TECHNICIEN_PASSWORD:?à définir dans .env}
+      DEMO_RESPONSABLE_PASSWORD: ${DEMO_RESPONSABLE_PASSWORD:?à définir dans .env}
+      DEMO_MAGASINIER_PASSWORD: ${DEMO_MAGASINIER_PASSWORD:?à définir dans .env}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?à définir dans .env}
+      DEMO_TECHNICIEN_EMAIL: ${DEMO_TECHNICIEN_EMAIL:?à définir dans .env}
+      DEMO_RESPONSABLE_EMAIL: ${DEMO_RESPONSABLE_EMAIL:?à définir dans .env}
+      DEMO_MAGASINIER_EMAIL: ${DEMO_MAGASINIER_EMAIL:?à définir dans .env}
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:?à définir dans .env}
+      DEMO_TECHNICIEN_FIRSTNAME: ${DEMO_TECHNICIEN_FIRSTNAME:?à définir dans .env}
+      DEMO_TECHNICIEN_LASTNAME: ${DEMO_TECHNICIEN_LASTNAME:?à définir dans .env}
+      DEMO_RESPONSABLE_FIRSTNAME: ${DEMO_RESPONSABLE_FIRSTNAME:?à définir dans .env}
+      DEMO_RESPONSABLE_LASTNAME: ${DEMO_RESPONSABLE_LASTNAME:?à définir dans .env}
+      DEMO_MAGASINIER_FIRSTNAME: ${DEMO_MAGASINIER_FIRSTNAME:?à définir dans .env}
+      DEMO_MAGASINIER_LASTNAME: ${DEMO_MAGASINIER_LASTNAME:?à définir dans .env}
+      DEMO_ADMIN_FIRSTNAME: ${DEMO_ADMIN_FIRSTNAME:?à définir dans .env}
+      DEMO_ADMIN_LASTNAME: ${DEMO_ADMIN_LASTNAME:?à définir dans .env}
     ports:
       - "8180:8180"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
     depends_on:
       postgres:
         condition: service_healthy
