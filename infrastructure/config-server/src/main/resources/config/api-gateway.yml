@@ -5,3 +5,48 @@ spring:
   reactor:
     # Gateway réactive : le traceId suit la requête d'un thread à l'autre
     context-propagation: auto
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # Chemin transmis tel quel (pas de réécriture) ; seuls /api/** et le WebSocket sont routés,
+          # jamais /internal/** (appels OpenFeign entre services)
+          routes:
+            - id: equipement-service
+              uri: lb://equipement-service
+              predicates:
+                - Path=/api/equipements/**,/api/ateliers/**
+            - id: maintenance-service
+              uri: lb://maintenance-service
+              predicates:
+                - Path=/api/pannes/**,/api/ot/**,/api/techniciens/**
+            - id: stock-service
+              uri: lb://stock-service
+              predicates:
+                - Path=/api/pieces/**,/api/reservations/**,/api/mouvements/**
+            - id: achat-service
+              uri: lb://achat-service
+              predicates:
+                - Path=/api/demandes-achat/**,/api/fournisseurs/**,/api/commandes/**
+            - id: batch-service
+              uri: lb://batch-service
+              predicates:
+                - Path=/api/batch/**
+            - id: analytics-service
+              uri: lb://analytics-service
+              predicates:
+                - Path=/api/analytics/**
+            - id: notification-service
+              uri: lb://notification-service
+              predicates:
+                - Path=/api/notifications/**
+            # WebSocket STOMP : le jeton est vérifié par notification-service (trame CONNECT)
+            - id: notification-websocket
+              uri: lb:ws://notification-service
+              predicates:
+                - Path=/ws/notifications/**
+
+# Seule origine autorisée par CORS : l'interface Angular
+gmao:
+  cors:
+    allowed-origins: http://localhost:4200

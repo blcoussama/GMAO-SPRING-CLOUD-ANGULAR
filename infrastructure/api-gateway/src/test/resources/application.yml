@@ -1,0 +1,23 @@
+# Configuration des tests : masque src/main/resources/application.yml pour démarrer
+# sans Config Server, Eureka ni Keycloak
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    config:
+      enabled: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/gmao
+          # Jamais appelée : les tests n'envoient aucun vrai jeton
+          jwk-set-uri: http://localhost:8180/realms/gmao/protocol/openid-connect/certs
+
+eureka:
+  client:
+    enabled: false
+
+gmao:
+  cors:
+    allowed-origins: http://localhost:4200
