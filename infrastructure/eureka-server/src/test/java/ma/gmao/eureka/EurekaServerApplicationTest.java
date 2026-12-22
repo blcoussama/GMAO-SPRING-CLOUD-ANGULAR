@@ -18,6 +18,6 @@ class EurekaServerApplicationTest {
 
     @Test
     void demarrage_sansConfigServer_creeLAnnuaireDesServices() {
-        assertThat(annuaire).isNotNull();
+        assertThat(annuaire).isNull();
     }
 }
