@@ -1,0 +1,45 @@
+# Compile et teste tous les modules Maven à chaque Pull Request vers main
+# et à chaque push sur main. Aucun secret ni service externe n'est nécessaire.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Sur une Pull Request, un nouveau push annule l'exécution en cours.
+# Sur main, chaque exécution va jusqu'au bout.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Installer Java 21 (Temurin) avec le cache Maven
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Compiler et tester les modules Maven
+        run: ./mvnw -B -ntp verify
+
+      - name: Joindre les rapports de tests en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapports-tests
+          path: '**/target/surefire-reports/'
+          retention-days: 7

@@ -1,5 +1,7 @@
 # GMAO industrielle — maintenance et pièces de rechange
 
+[![CI](https://github.com/blcoussama/GMAO-SPRING-CLOUD-ANGULAR/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/blcoussama/GMAO-SPRING-CLOUD-ANGULAR/actions/workflows/ci.yml)
+
 Plateforme de **gestion de la maintenance assistée par ordinateur (GMAO)** pour un site industriel, qui relie la maintenance des équipements de production au magasin de pièces de rechange.
 
 ## Le problème
@@ -162,6 +164,12 @@ Un service lancé sans Config Server s'arrête au démarrage. La configuration e
 Chaque ligne de journal liée à une requête porte son `traceId` et son `spanId`, pour suivre une même demande d'un service à l'autre.
 
 Sous Windows, remplacer `./mvnw` par `mvnw.cmd`.
+
+## Intégration continue
+
+Le workflow GitHub Actions [`ci.yml`](.github/workflows/ci.yml) compile et teste tous les modules Maven (`./mvnw -B -ntp verify`, Java 21) à chaque Pull Request vers `main` et à chaque push sur `main`. Il ne demande ni secret ni service externe : les tests démarrent sans Docker, Keycloak ni Config Server.
+
+Le contrôle `build` est exigé par la protection de `main` : une Pull Request n'est fusionnée que s'il réussit. En cas d'échec, les rapports de tests sont joints à l'exécution (artefact `rapports-tests`, gardé 7 jours, onglet *Actions* → l'exécution → *Artifacts*).
 
 ## Licence
 
