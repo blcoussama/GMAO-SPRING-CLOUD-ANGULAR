@@ -53,6 +53,7 @@ services/
   batch-service/          Calcul mensuel des seuils            (port 8085)
   analytics-service/      Indicateurs                          (port 8086)
   notification-service/   Notifications                        (port 8087)
+frontend/                 Interface Angular                    (port 4200)
 docs/
   contrats/               Contrats d'API (OpenAPI) et d'événements (JSON Schema)
 ```
@@ -165,11 +166,18 @@ Chaque ligne de journal liée à une requête porte son `traceId` et son `spanId
 
 Sous Windows, remplacer `./mvnw` par `mvnw.cmd`.
 
+Interface : `cd frontend && npm ci && npm start`, puis http://localhost:4200 (voir [`frontend/README.md`](frontend/README.md)).
+
 ## Intégration continue
 
-Le workflow GitHub Actions [`ci.yml`](.github/workflows/ci.yml) compile et teste tous les modules Maven (`./mvnw -B -ntp verify`, Java 21) à chaque Pull Request vers `main` et à chaque push sur `main`. Il ne demande ni secret ni service externe : les tests démarrent sans Docker, Keycloak ni Config Server.
+Le workflow GitHub Actions [`ci.yml`](.github/workflows/ci.yml) s'exécute à chaque Pull Request vers `main` et à chaque push sur `main`, avec deux jobs en parallèle :
 
-Le contrôle `build` est exigé par la protection de `main` : une Pull Request n'est fusionnée que s'il réussit. En cas d'échec, les rapports de tests sont joints à l'exécution (artefact `rapports-tests`, gardé 7 jours, onglet *Actions* → l'exécution → *Artifacts*).
+- `build` : compile et teste tous les modules Maven (`./mvnw -B -ntp verify`, Java 21) ;
+- `front` : installe, compile et teste l'interface Angular (`npm ci`, `ng build`, `ng test`, Node.js 24).
+
+Il ne demande ni secret ni service externe : les tests démarrent sans Docker, Keycloak ni Config Server, et les polices de l'interface sont fournies par des paquets npm.
+
+Les contrôles `build` et `front` sont exigés par la protection de `main` : une Pull Request n'est fusionnée que s'ils réussissent. En cas d'échec, les rapports de tests sont joints à l'exécution (artefact `rapports-tests`, gardé 7 jours, onglet *Actions* → l'exécution → *Artifacts*).
 
 ## Licence
 
