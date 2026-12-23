@@ -1,0 +1,50 @@
+<mat-toolbar class="en-tete">
+  @if (ecranEtroit()) {
+    <button mat-icon-button (click)="menuLateral.toggle()" aria-label="Ouvrir le menu">
+      <mat-icon>menu</mat-icon>
+    </button>
+  }
+  <a class="marque" routerLink="/tableau-de-bord">GMAO</a>
+  <span class="espace"></span>
+  <!-- La cloche des notifications viendra ici. -->
+  <span class="utilisateur">
+    <span class="nom">{{ nom }}</span>
+    <span class="role">{{ libelleRoles }}</span>
+  </span>
+  <button
+    mat-icon-button
+    (click)="deconnecter()"
+    aria-label="Se déconnecter"
+    matTooltip="Se déconnecter"
+  >
+    <mat-icon>logout</mat-icon>
+  </button>
+</mat-toolbar>
+
+<mat-sidenav-container class="conteneur">
+  <mat-sidenav #menuLateral [mode]="ecranEtroit() ? 'over' : 'side'" [opened]="!ecranEtroit()">
+    <nav aria-label="Menu principal">
+      @for (rubrique of menu; track rubrique.rubrique) {
+        <mat-nav-list>
+          <h2 matSubheader>{{ rubrique.rubrique }}</h2>
+          @for (entree of rubrique.entrees; track entree.lien) {
+            <a
+              mat-list-item
+              [routerLink]="entree.lien"
+              routerLinkActive
+              #lien="routerLinkActive"
+              [activated]="lien.isActive"
+              (click)="ecranEtroit() && menuLateral.close()"
+            >
+              <mat-icon matListItemIcon>{{ entree.icone }}</mat-icon>
+              <span matListItemTitle>{{ entree.libelle }}</span>
+            </a>
+          }
+        </mat-nav-list>
+      }
+    </nav>
+  </mat-sidenav>
+  <mat-sidenav-content class="contenu">
+    <router-outlet />
+  </mat-sidenav-content>
+</mat-sidenav-container>

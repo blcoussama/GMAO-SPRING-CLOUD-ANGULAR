@@ -1,5 +1,5 @@
-# Compile et teste tous les modules Maven à chaque Pull Request vers main
-# et à chaque push sur main. Aucun secret ni service externe n'est nécessaire.
+# Compile et teste les modules Maven et l'interface Angular à chaque Pull Request
+# vers main et à chaque push sur main. Aucun secret ni service externe n'est nécessaire.
 name: CI
 
 on:
@@ -43,3 +43,30 @@ jobs:
           name: rapports-tests
           path: '**/target/surefire-reports/'
           retention-days: 7
+
+  front:
+    name: front
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js 24 avec le cache npm
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Compiler l'interface
+        run: npx ng build
+
+      - name: Tester l'interface
+        run: npx ng test --watch=false
