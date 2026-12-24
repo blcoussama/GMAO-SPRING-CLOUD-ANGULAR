@@ -30,6 +30,7 @@ Le simulateur fournisseur (composant de l'Achat Service) consomme `commandes-fou
   - `x-appelants` : services qui appellent un chemin `/internal`.
 - **Traçabilité** : `x-exigences` donne les identifiants des exigences fonctionnelles couvertes (`EQ-`, `MT-`, `ST-`, `AC-`, `BT-`, `AN-`, `NT-`).
 - **Erreurs** : `{ status, code, message, timestamp, details? }` ; `code` métier en majuscules (`STOCK_INSUFFISANT`), `message` en français ; `details` facultatif (message par champ pour `VALIDATION_ECHOUEE`, données utiles à l'écran pour certaines erreurs, par exemple `{ otId, numero }` pour `OT_DEJA_EN_COURS`).
+  Deux codes techniques, communs à tous les services, ne sont pas répétés dans chaque contrat : `REQUETE_INVALIDE` (chemin inconnu, méthode non autorisée… ; statut HTTP d'origine) et `ERREUR_INTERNE` (500, erreur imprévue ; le détail reste dans les journaux).
 - **Pagination** : `?page=` (à partir de 0) et `?size=` ; réponse `{ content, page: { size, number, totalElements, totalPages } }` (sérialisation `PagedModel` de Spring Data).
 - **Dates** : horodatages en `Instant` UTC (ISO 8601, suffixe `Z`) ; dates simples en `LocalDate` ; mois en `YYYY-MM`.
 - **Événements Kafka** : enveloppe `{ eventId, type, occurredAt, source, payload }`, publiés après validation de la transaction ; la clé de partition (`otId` ou `pieceId`) garantit l'ordre des événements d'un même objet ; un message en erreur après 3 essais part dans `<topic>.DLT`.
