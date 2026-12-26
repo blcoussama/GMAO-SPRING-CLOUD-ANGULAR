@@ -88,7 +88,7 @@ paths:
       summary: Ajouter une pièce au catalogue
       description: |
         Valeurs initiales : criticité 3 (pièce dans aucune nomenclature), classe C (jamais consommée),
-        état ACTIVE, seuils saisis à la main, stock physique 0.
+        état ACTIVE, seuils saisis à la main (seuil min supérieur au seuil max : `VALIDATION_ECHOUEE`), stock physique 0.
       x-roles: [MAGASINIER, ADMIN]
       x-exigences: [ST-01]
       requestBody:
@@ -369,9 +369,11 @@ paths:
           explode: true
         - name: debut
           in: query
+          description: 'Premier jour de la période, à l''heure du Maroc.'
           schema: { type: string, format: date }
         - name: fin
           in: query
+          description: 'Dernier jour de la période, inclus, à l''heure du Maroc.'
           schema: { type: string, format: date }
       responses:
         '200':
@@ -407,7 +409,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MouvementDto' }
         '400':
-          description: '`VALIDATION_ECHOUEE` (champ requis par le type manquant, motif vide) ; `TYPE_MOUVEMENT_INTERDIT` (ENTREE, SORTIE_OT).'
+          description: '`VALIDATION_ECHOUEE` (champ requis par le type manquant, motif vide, quantité comptée égale au stock actuel) ; `TYPE_MOUVEMENT_INTERDIT` (ENTREE, SORTIE_OT).'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Erreur' }
@@ -613,7 +615,7 @@ components:
         quantiteManquante: { type: integer, minimum: 0 }
         sousSeuilMin: { type: boolean }
         valeurStock: { type: number, minimum: 0, description: 'quantitePhysique × prixUnitaire.' }
-        datePremiereEntree: { type: [string, 'null'], format: date-time, description: 'Pour la dormance (au magasin depuis au moins 12 mois).' }
+        datePremiereEntree: { type: [string, 'null'], format: date-time, description: 'Premier mouvement qui a augmenté le stock. Pour la dormance (au magasin depuis au moins 12 mois).' }
         dateDerniereSortieOt: { type: [string, 'null'], format: date-time, description: 'Pour la dormance (aucune sortie pour OT depuis 12 mois).' }
         emplacements:
           type: array

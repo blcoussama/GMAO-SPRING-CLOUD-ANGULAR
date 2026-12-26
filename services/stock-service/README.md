@@ -1,0 +1,73 @@
+# Stock Service
+
+Catalogue des pièces de rechange, stock du magasin, mouvements et décisions sur les pièces dormantes. Port **8083**, base PostgreSQL `stock_db`. Sa configuration est servie par Config Server (`stock-service.yml` et `application.yml`).
+
+## Lancement
+
+Depuis la racine du dépôt, après Config Server et Eureka, avec PostgreSQL et Keycloak démarrés (`infrastructure/docker`). Les identifiants de la base sont lus dans `DB_USERNAME` et `DB_PASSWORD`, ici à partir du fichier `.env` :
+
+```bash
+( set -a; . infrastructure/docker/.env; set +a
+  DB_USERNAME="$POSTGRES_USER" DB_PASSWORD="$POSTGRES_PASSWORD" \
+  ./mvnw -pl services/stock-service spring-boot:run )
+```
+
+Une valeur de `.env` qui contient un espace doit être entre guillemets simples. Après le démarrage, la Gateway peut répondre 503 pendant une à deux minutes, le temps de trouver le service dans Eureka.
+
+## API
+
+Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Contrat complet : [`docs/contrats/openapi/stock-service.yaml`](../../docs/contrats/openapi/stock-service.yaml). Les réservations, les sorties, la saisie des seuils et les chemins `/internal/**` décrits par le contrat ne sont pas encore disponibles.
+
+| Méthode et chemin | Rôles | Effet |
+| --- | --- | --- |
+| `GET /api/pieces` | Tous, et `SERVICE` | Liste paginée des pièces et de leur stock, triée par référence |
+| `GET /api/pieces/{id}` | Tous | Fiche d'une pièce |
+| `POST /api/pieces` | `MAGASINIER`, `ADMIN` | Création, avec un stock à 0 et un emplacement |
+| `PUT /api/pieces/{id}` | `MAGASINIER`, `ADMIN` | Modification du catalogue ; les seuils et les quantités ne changent pas |
+| `POST /api/pieces/{id}/decision-dormance` | `MAGASINIER`, `ADMIN` | Décision sur une pièce dormante |
+| `GET /api/mouvements` | Tous | Historique paginé, du plus récent au plus ancien |
+| `POST /api/mouvements` | `MAGASINIER`, `ADMIN` | Retour, correction d'inventaire, retour fournisseur ou mise au rebut |
+
+Paramètres facultatifs, en plus de `page` (à partir de 0) et `size` (20 par défaut, 1000 au plus) :
+
+- pièces : `recherche` (référence et désignation, sans tenir compte des majuscules), `classeAbc`, `criticite`, `sousSeuilMin`, `etatDormance`, `ids` (répété) ;
+- mouvements : `pieceId`, `otId`, `type` (répété), `debut` et `fin` (jours entiers à l'heure du Maroc, inclus tous les deux).
+
+## Règles
+
+- Disponible = stock physique − quantité réservée. Le stock physique n'est jamais négatif et ne change que par un mouvement.
+- Un motif est obligatoire pour chaque mouvement saisi et chaque décision.
+
+| Mouvement | Champs | Limite |
+| --- | --- | --- |
+| `RETOUR` | `quantite`, `otId` | Sorties de la pièce pour l'OT, moins les retours déjà faits |
+| `CORRECTION_INVENTAIRE` | `quantitePhysiqueComptee` | Différente du stock actuel, qu'elle remplace |
+| `RETOUR_FOURNISSEUR`, `MISE_AU_REBUT` | `quantite` | Disponible |
+
+- Une décision ne porte que sur une pièce `DORMANTE`. `NE_PLUS_RACHETER` met les seuils à 0 et les verrouille ; `RETOUR_FOURNISSEUR` et `MISE_AU_REBUT` créent le mouvement du même type.
+- Chaque mouvement et chaque décision garde son auteur (identifiant Keycloak) et sa date. Ils ne sont jamais modifiés ni supprimés.
+- Deux saisies simultanées sur la même pièce : la seconde est relancée automatiquement avec le stock à jour.
+
+| Code d'erreur | Statut | Cas |
+| --- | --- | --- |
+| `VALIDATION_ECHOUEE` | 400 | Champ manquant ou invalide, message par champ dans `details` |
+| `TYPE_MOUVEMENT_INTERDIT` | 400 | `ENTREE` ou `SORTIE_OT` saisie à la main |
+| `QUANTITE_OBLIGATOIRE` | 400 | Décision de retour ou de rebut sans quantité |
+| `ACCES_REFUSE` | 403 | Rôle insuffisant |
+| `PIECE_INTROUVABLE` | 404 | Identifiant inconnu |
+| `REFERENCE_DEJA_UTILISEE` | 409 | Référence portée par une autre pièce |
+| `STOCK_INSUFFISANT` | 409 | Quantité supérieure au disponible |
+| `RETOUR_SUPERIEUR_AUX_SORTIES` | 409 | Retour supérieur à ce qui reste à rendre pour l'OT |
+| `PIECE_NON_DORMANTE` | 409 | Décision sur une pièce qui n'est pas dormante |
+
+## Base de données
+
+Les tables sont créées au démarrage par les migrations Flyway (`src/main/resources/db/migration`) ; Hibernate vérifie seulement qu'elles correspondent aux entités. Une migration déjà fusionnée ne se modifie pas : ajouter un fichier `V<n>__<description>.sql`. Aucune pièce n'est insérée au départ.
+
+## Tests
+
+```bash
+./mvnw -pl services/stock-service test
+```
+
+Tests unitaires des règles, tests des API avec des jetons simulés et test de saisies simultanées, sur une base H2 en mémoire : ni Docker ni autre service n'est nécessaire.
