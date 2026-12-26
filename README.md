@@ -153,7 +153,7 @@ Les services lisent leur configuration dans Config Server et s'enregistrent dans
 ./mvnw -pl services/stock-service spring-boot:run         # 3. puis la Gateway et les services utiles
 ```
 
-Un service qui a une base de données demande aussi `DB_USERNAME` et `DB_PASSWORD` : voir [`services/equipement-service/README.md`](services/equipement-service/README.md).
+Un service qui a une base de données demande aussi `DB_USERNAME` et `DB_PASSWORD` : voir son README ([Equipement](services/equipement-service/README.md), [Stock](services/stock-service/README.md)).
 
 Un service lancé sans Config Server s'arrête au démarrage. La configuration est dans `infrastructure/config-server/src/main/resources/config/` : `application.yml` (commun), un fichier par service et `application-docker.yml` (profil `docker`, noms des conteneurs). Elle ne contient aucun secret, seulement des références à des variables d'environnement (`${DB_PASSWORD}`).
 
