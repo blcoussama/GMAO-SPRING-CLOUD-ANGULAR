@@ -12,6 +12,8 @@ import json
 import os
 import re
 import secrets
+import socket
+import struct
 import sys
 import time
 import urllib.error
@@ -77,6 +79,28 @@ def connecter(compte):
     return demander_jeton({"grant_type": "authorization_code", "client_id": "gmao-front",
                            "code": urllib.parse.parse_qs(adresse.query)["code"][0],
                            "redirect_uri": INTERFACE, "code_verifier": verificateur})
+
+
+def ouvrir_websocket(utilisateur, origine):
+    """Ouvre le WebSocket des notifications ; renvoie le statut HTTP et la commande STOMP reçue."""
+    adresse = urllib.parse.urlparse(PASSERELLE)
+    with socket.create_connection((adresse.hostname, adresse.port), timeout=10) as lien:
+        cle = base64.b64encode(secrets.token_bytes(16)).decode()
+        lien.sendall((f"GET /ws/notifications HTTP/1.1\r\nHost: {adresse.netloc}\r\nOrigin: {origine}\r\n"
+                      "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                      f"Sec-WebSocket-Key: {cle}\r\n\r\n").encode())
+        flux = lien.makefile("rb")
+        statut = int(flux.readline().split()[1])
+        if statut != 101:
+            return statut, None
+        while flux.readline().strip():
+            pass
+        trame = f"CONNECT\naccept-version:1.2\nAuthorization:Bearer {utilisateur.jeton}\n\n\0".encode()
+        masque = secrets.token_bytes(4)
+        lien.sendall(struct.pack("!BBH", 0x81, 0x80 | 126, len(trame)) + masque
+                     + bytes(octet ^ masque[i % 4] for i, octet in enumerate(trame)))
+        flux.read(2)
+        return statut, flux.readline().decode().strip()
 
 
 class Utilisateur:
@@ -297,6 +321,22 @@ verifier("criticité de la pompe reportée sur ses pièces",
          magasinier.lire(f"/api/pieces/{roulement}")["criticite"], 1)
 verifier("seuils gardés : moins de 3 mois d'historique", (lambda p: (p["stockMin"], p["stockMax"]))(
     magasinier.lire(f"/api/pieces/{roulement}")), (0, 4))
+
+dormantes = magasinier.lire("/api/pieces?etatDormance=DORMANTE&size=100")["content"]
+if dormantes:
+    etape("11. Le magasinier décide du sort d'une pièce dormante")
+    piece = next(p for p in dormantes if p["quantiteDisponible"] > 0)
+    magasinier.faire("POST", f"/api/pieces/{piece['id']}/decision-dormance", {
+        "decision": "MISE_AU_REBUT", "quantite": 1, "motif": "Pièce abîmée, constatée pendant la recette"})
+    dernier = magasinier.lire(f"/api/mouvements?pieceId={piece['id']}&size=1")["content"][0]
+    verifier("mouvement de mise au rebut enregistré", (dernier["type"], dernier["variation"]), ("MISE_AU_REBUT", -1))
+else:
+    print("\n11. Aucune pièce dormante : charger le jeu de données de démonstration pour jouer cette étape")
+
+etape("Notifications en temps réel, comme dans un navigateur")
+verifier("connexion refusée depuis un autre site", ouvrir_websocket(responsable, "http://autre-site")[0], 403)
+verifier("connexion depuis l'interface, jeton accepté", ouvrir_websocket(responsable, INTERFACE.rstrip("/")),
+         (101, "CONNECTED"))
 
 etape("12. Droits : ce que chaque rôle ne peut pas faire")
 verifier("technicien sans accès aux achats", [

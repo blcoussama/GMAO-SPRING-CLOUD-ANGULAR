@@ -1,7 +1,10 @@
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { INCLUDE_BEARER_TOKEN_INTERCEPTOR_CONFIG, includeBearerTokenInterceptor } from 'keycloak-angular';
+import {
+  INCLUDE_BEARER_TOKEN_INTERCEPTOR_CONFIG,
+  includeBearerTokenInterceptor,
+} from 'keycloak-angular';
 import Keycloak from 'keycloak-js';
 import { environment } from '../../../environments/environment';
 import { CONDITIONS_JETON } from './auth.providers';
@@ -17,7 +20,11 @@ describe('Jeton Bearer (intercepteur de keycloak-angular avec la configuration d
         provideHttpClientTesting(),
         {
           provide: Keycloak,
-          useValue: { authenticated: true, token: 'jeton-test', updateToken: vi.fn().mockResolvedValue(false) },
+          useValue: {
+            authenticated: true,
+            token: 'jeton-test',
+            updateToken: vi.fn().mockResolvedValue(false),
+          },
         },
         { provide: INCLUDE_BEARER_TOKEN_INTERCEPTOR_CONFIG, useValue: CONDITIONS_JETON },
       ],

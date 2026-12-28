@@ -22,13 +22,11 @@ export type DonneesEcran = {
   menu?: { rubrique: Rubrique; icone: string };
 };
 
-const chargerAVenir = () => import('../../shared/pages/a-venir').then((m) => m.AVenir);
-
-/** Déclare la route d'un écran ; tant que l'écran n'est pas développé, il affiche « À venir ». */
+/** Déclare la route d'un écran, chargé seulement quand il est ouvert. */
 export function ecran(
   path: string,
   donnees: DonneesEcran,
-  loadComponent: Route['loadComponent'] = chargerAVenir,
+  loadComponent: Route['loadComponent'],
 ): Route {
   return { path, title: `${donnees.titre} – GMAO`, loadComponent, data: donnees };
 }

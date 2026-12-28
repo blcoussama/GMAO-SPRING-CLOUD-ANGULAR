@@ -9,6 +9,9 @@ spring:
     gateway:
       server:
         webflux:
+          # Contrôle d'origine propre aux WebSocket, en plus de CORS : fermé par défaut
+          websocket:
+            allowed-origins: ${gmao.cors.allowed-origins}
           # Chemin transmis tel quel (pas de réécriture) ; seuls /api/** et le WebSocket sont routés,
           # jamais /internal/** (appels OpenFeign entre services)
           routes:
@@ -46,7 +49,7 @@ spring:
               predicates:
                 - Path=/ws/notifications/**
 
-# Seule origine autorisée par CORS : l'interface Angular
+# Seule origine autorisée (CORS et WebSocket) : l'interface Angular
 gmao:
   cors:
     allowed-origins: http://localhost:4200

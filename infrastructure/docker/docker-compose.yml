@@ -1,4 +1,4 @@
-# GMAO complète : infrastructure, services Spring et supervision des e-mails de test.
+# GMAO complète : infrastructure, services Spring, interface Angular et boîte aux lettres de test.
 # Démarrage (depuis ce dossier, avec un fichier .env copié de .env.example) :
 #   docker compose up -d --build                 tout
 #   docker compose up -d postgres keycloak kafka rabbitmq   l'infrastructure seule, services lancés depuis l'IDE
@@ -347,6 +347,20 @@ services:
     healthcheck:
       <<: *sante
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8086/actuator/health"]
+
+  # Interface Angular : http://localhost:4200
+  front:
+    build:
+      context: ../../frontend
+    image: gmao/front
+    ports:
+      - "4200:4200"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4200/"]
 
   # Scénario de recette joué contre les services en marche : docker compose run --rm recette
   recette:

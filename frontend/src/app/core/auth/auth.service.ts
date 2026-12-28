@@ -19,6 +19,17 @@ export class AuthService {
     return roles.some((role) => siens.includes(role));
   }
 
+  /** Identifiant Keycloak (claim sub), celui que gardent les services. */
+  identifiant(): string {
+    return this.keycloak.tokenParsed?.sub ?? '';
+  }
+
+  /** Jeton d'accès en cours de validité, pour la connexion WebSocket. */
+  async jeton(): Promise<string> {
+    await this.keycloak.updateToken(30);
+    return this.keycloak.token ?? '';
+  }
+
   /** « Prénom Nom », ou l'identifiant de connexion si le nom est absent. */
   nomAffiche(): string {
     const jeton = this.keycloak.tokenParsed;

@@ -19,6 +19,9 @@ npm start     # serveur de développement sur http://localhost:4200
 
 L'ouverture de http://localhost:4200 renvoie vers la page de connexion Keycloak.
 
+Avec Docker, `docker compose up -d --build` (dossier `infrastructure/docker`) sert l'interface
+compilée à la même adresse, par nginx.
+
 | Commande | Effet |
 | --- | --- |
 | `npm start` | Serveur de développement, rechargé à chaque modification |
@@ -45,18 +48,24 @@ Les mots de passe sont définis dans le fichier `.env` local de `infrastructure/
 | `src/app/core/erreurs` | Messages en français pour les erreurs HTTP (service indisponible, accès refusé, session expirée) |
 | `src/app/core/navigation` | Déclaration d'un écran : titre, rôles autorisés, entrée de menu |
 | `src/app/layout` | En-tête (utilisateur, déconnexion) et menu latéral filtré par rôle |
-| `src/app/shared` | Composants et pages réutilisables (« À venir », « Accès refusé ») |
+| `src/app/core/api` | Appels à la Gateway : lectures suivies, actions, noms des équipements, pièces et fournisseurs |
+| `src/app/core/notifications` | Notifications en temps réel (STOMP sur WebSocket) et compteur de la cloche |
+| `src/app/shared` | Composants réutilisables : boîte de dialogue, pagination, badges, graphiques, état d'une lecture |
 | `src/app/features/<domaine>` | Routes et écrans d'un domaine (équipements, maintenance, magasin, achats, analyse, notifications, administration) |
 
 ## Ajouter un écran
 
 Chaque route est déclarée dans `features/<domaine>/<domaine>.routes.ts` avec ses rôles et son
-entrée de menu ; le menu et le contrôle d'accès en sont déduits. Tant qu'un écran n'est pas
-développé, il affiche « À venir ». Pour le brancher, passer son composant en troisième argument :
+entrée de menu ; le menu et le contrôle d'accès en sont déduits. Son composant, chargé à la
+demande, est le troisième argument :
 
 ```ts
 ecran('magasin/stock', { titre: 'Stock et catalogue', menu: { rubrique: 'Magasin', icone: 'inventory_2' } },
   () => import('./stock/stock').then((m) => m.Stock)),
 ```
+
+Les données d'un écran sont lues par `lecture()` ou `lecturePage()` (`core/api`) et affichées dans
+`<app-etat>`, qui gère le chargement, l'erreur et la liste vide. Le contenu se place dans un
+`<ng-template>` : il n'est créé qu'une fois les données arrivées.
 
 Le menu ne fait que masquer les écrans : chaque service vérifie lui-même le jeton et le rôle.
