@@ -79,7 +79,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Erreur' }
         '409':
-          description: '`OT_DEJA_EN_COURS`, avec `details.otId` et `details.numero`'
+          description: '`OT_DEJA_EN_COURS`, avec `details.otId` et `details.numero` ; `EQUIPEMENT_ARCHIVE` : aucune panne ne se signale sur un équipement archivé.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Erreur' }

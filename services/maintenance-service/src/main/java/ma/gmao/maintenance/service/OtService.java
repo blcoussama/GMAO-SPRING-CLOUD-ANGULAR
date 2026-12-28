@@ -1,0 +1,126 @@
+package ma.gmao.maintenance.service;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import ma.gmao.maintenance.client.AnnuaireKeycloak;
+import ma.gmao.maintenance.dto.ChangementStatutRequete;
+import ma.gmao.maintenance.dto.CompteRenduDto;
+import ma.gmao.maintenance.dto.CompteRenduRequete;
+import ma.gmao.maintenance.dto.OtDetailDto;
+import ma.gmao.maintenance.dto.OtResumeDto;
+import ma.gmao.maintenance.dto.PlanificationRequete;
+import ma.gmao.maintenance.dto.TechnicienDto;
+import ma.gmao.maintenance.dto.ValidationRequete;
+import ma.gmao.maintenance.entity.CompteRendu;
+import ma.gmao.maintenance.entity.OrdreTravail;
+import ma.gmao.maintenance.entity.StatutOT;
+import ma.gmao.maintenance.entity.TypeOT;
+import ma.gmao.maintenance.exception.MetierException;
+import ma.gmao.maintenance.mapper.OtMapper;
+import ma.gmao.maintenance.repository.FiltresOt;
+import ma.gmao.maintenance.repository.OrdreTravailRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Vie d'un OT : planification, statuts, compte rendu, clôture et annulation. */
+@Service
+public class OtService {
+
+    private final OrdreTravailRepository ots;
+    private final AnnuaireKeycloak annuaire;
+
+    public OtService(OrdreTravailRepository ots, AnnuaireKeycloak annuaire) {
+        this.ots = ots;
+        this.annuaire = annuaire;
+    }
+
+    /** OT urgents d'abord, puis les plus anciens ; un technicien ne voit que les siens. */
+    @Transactional(readOnly = true)
+    public Page<OtResumeDto> lister(List<StatutOT> statuts, String technicienId, Long equipementId, TypeOT type,
+                                    Utilisateur utilisateur, Pageable page) {
+        String technicien = utilisateur.estLimiteASesOt() ? utilisateur.id() : technicienId;
+        Pageable pageTriee = PageRequest.of(page.getPageNumber(), page.getPageSize(),
+                Sort.by("priorite", "dateCreation", "id"));
+        return ots.findAll(FiltresOt.avec(statuts, technicien, equipementId, type), pageTriee)
+                .map(OtMapper::versResume);
+    }
+
+    @Transactional(readOnly = true)
+    public OtDetailDto lire(Long id, Utilisateur utilisateur) {
+        return OtMapper.versDetail(trouver(id, utilisateur));
+    }
+
+    @Transactional
+    public OtDetailDto planifier(Long id, PlanificationRequete requete, Utilisateur utilisateur) {
+        OrdreTravail ot = trouver(id, utilisateur);
+        exigerTechniciens(requete.technicienIds());
+        ot.planifier(requete.technicienIds(), requete.priorite(), utilisateur.id(), Instant.now());
+        return enregistrer(ot);
+    }
+
+    @Transactional
+    public OtDetailDto avancer(Long id, ChangementStatutRequete requete, Utilisateur utilisateur) {
+        OrdreTravail ot = trouver(id, utilisateur);
+        ot.avancer(requete.statut(), requete.commentaire(), utilisateur.id(), Instant.now());
+        return enregistrer(ot);
+    }
+
+    @Transactional
+    public CompteRenduDto saisirCompteRendu(Long id, CompteRenduRequete requete, Utilisateur utilisateur) {
+        OrdreTravail ot = trouver(id, utilisateur);
+        CompteRendu compteRendu = ot.saisirCompteRendu(requete.cause(), requete.actions(), utilisateur.id(),
+                Instant.now());
+        ots.saveAndFlush(ot);
+        return OtMapper.versDto(compteRendu);
+    }
+
+    /** Valide le compte rendu et clôture l'OT, ou le renvoie au technicien avec un commentaire. */
+    @Transactional
+    public OtDetailDto decider(Long id, ValidationRequete requete, Utilisateur utilisateur) {
+        OrdreTravail ot = trouver(id, utilisateur);
+        boolean sansCommentaire = requete.commentaire() == null || requete.commentaire().isBlank();
+        switch (requete.decision()) {
+            case VALIDER -> ot.cloturer(utilisateur.id(), requete.commentaire(), Instant.now());
+            case RENVOYER -> {
+                if (sansCommentaire) {
+                    throw MetierException.commentaireObligatoire();
+                }
+                ot.renvoyerCompteRendu(requete.commentaire());
+            }
+        }
+        return enregistrer(ot);
+    }
+
+    @Transactional
+    public OtDetailDto annuler(Long id, String motif, Utilisateur utilisateur) {
+        OrdreTravail ot = trouver(id, utilisateur);
+        ot.annuler(motif, utilisateur.id(), Instant.now());
+        return enregistrer(ot);
+    }
+
+    private OrdreTravail trouver(Long id, Utilisateur utilisateur) {
+        OrdreTravail ot = ots.findById(id).orElseThrow(() -> MetierException.otIntrouvable(id));
+        if (utilisateur.estLimiteASesOt() && !ot.estAffecteA(utilisateur.id())) {
+            throw MetierException.otNonAffecte();
+        }
+        return ot;
+    }
+
+    private void exigerTechniciens(Set<String> technicienIds) {
+        Set<String> connus = annuaire.techniciens().stream().map(TechnicienDto::id).collect(Collectors.toSet());
+        technicienIds.stream().filter(id -> !connus.contains(id)).findFirst().ifPresent(id -> {
+            throw MetierException.technicienIntrouvable(id);
+        });
+    }
+
+    private OtDetailDto enregistrer(OrdreTravail ot) {
+        return OtMapper.versDetail(ots.saveAndFlush(ot));
+    }
+}

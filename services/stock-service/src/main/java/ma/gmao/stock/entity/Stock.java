@@ -51,6 +51,15 @@ public class Stock {
         this.quantitePhysique = nouvelleQuantite;
     }
 
+    /** Réserve une quantité, ou la rend disponible si elle est négative ; seule Reservation l'appelle. */
+    void reserver(int quantite) {
+        int nouvelleQuantite = quantiteReservee + quantite;
+        if (nouvelleQuantite < 0 || quantite > getQuantiteDisponible()) {
+            throw new IllegalStateException("La quantité réservée doit rester entre 0 et le stock physique.");
+        }
+        this.quantiteReservee = nouvelleQuantite;
+    }
+
     /** Stock physique moins les quantités réservées. */
     public int getQuantiteDisponible() {
         return quantitePhysique - quantiteReservee;

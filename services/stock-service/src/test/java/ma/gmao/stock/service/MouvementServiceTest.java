@@ -19,6 +19,7 @@ import ma.gmao.stock.entity.TypeMouvement;
 import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.repository.MouvementRepository;
 import ma.gmao.stock.repository.PieceRepository;
+import ma.gmao.stock.repository.ReservationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,6 +40,8 @@ class MouvementServiceTest {
     private PieceRepository pieces;
     @Mock
     private MouvementRepository mouvements;
+    @Mock
+    private ReservationRepository reservations;
     @InjectMocks
     private MouvementService service;
 

@@ -9,12 +9,14 @@ import ma.gmao.stock.dto.MouvementDto;
 import ma.gmao.stock.dto.MouvementRequete;
 import ma.gmao.stock.entity.Mouvement;
 import ma.gmao.stock.entity.Piece;
+import ma.gmao.stock.entity.Reservation;
 import ma.gmao.stock.entity.TypeMouvement;
 import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.mapper.StockMapper;
 import ma.gmao.stock.repository.FiltresMouvement;
 import ma.gmao.stock.repository.MouvementRepository;
 import ma.gmao.stock.repository.PieceRepository;
+import ma.gmao.stock.repository.ReservationRepository;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -34,10 +36,13 @@ public class MouvementService {
 
     private final PieceRepository pieces;
     private final MouvementRepository mouvements;
+    private final ReservationRepository reservations;
 
-    public MouvementService(PieceRepository pieces, MouvementRepository mouvements) {
+    public MouvementService(PieceRepository pieces, MouvementRepository mouvements,
+                            ReservationRepository reservations) {
         this.pieces = pieces;
         this.mouvements = mouvements;
+        this.reservations = reservations;
     }
 
     /** Du plus récent au plus ancien ; debut et fin sont des jours entiers, inclus tous les deux. */
@@ -82,6 +87,12 @@ public class MouvementService {
         return appliquer(piece, type, -quantite, null, motif, utilisateurId);
     }
 
+    /** Sortie pour un OT ; la réservation et ses limites sont contrôlées par ReservationService. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Mouvement sortirPourOt(Piece piece, int quantite, Long otId, String motif, String utilisateurId) {
+        return appliquer(piece, TypeMouvement.SORTIE_OT, -quantite, otId, motif, utilisateurId);
+    }
+
     /** Pièces sorties pour un OT et non utilisées : au plus les sorties, moins les retours déjà faits. */
     private Mouvement rendre(Piece piece, MouvementRequete requete, String utilisateurId) {
         long aRendre = mouvements.quantiteARendre(piece.getId(), requete.otId());
@@ -98,7 +109,24 @@ public class MouvementService {
             throw MetierException.champInvalide("quantitePhysiqueComptee",
                     "La quantité comptée est égale au stock actuel : il n'y a rien à corriger.");
         }
+        reduireReservations(piece, piece.getStock().getQuantiteReservee() - requete.quantitePhysiqueComptee());
         return appliquer(piece, requete.type(), ecart, null, requete.motif(), utilisateurId);
+    }
+
+    /** Moins de pièces comptées que de pièces réservées : les OT les moins prioritaires perdent leur réservation. */
+    private void reduireReservations(Piece piece, int aReduire) {
+        if (aReduire <= 0) {
+            return;
+        }
+        int reste = aReduire;
+        for (Reservation reservation : reservations.aReduire(piece.getId())) {
+            int quantite = Math.min(reste, reservation.getQuantiteASortir());
+            reservation.reduire(quantite);
+            reste -= quantite;
+            if (reste == 0) {
+                return;
+            }
+        }
     }
 
     /** Met à jour le stock et enregistre le mouvement dans la même transaction. */
