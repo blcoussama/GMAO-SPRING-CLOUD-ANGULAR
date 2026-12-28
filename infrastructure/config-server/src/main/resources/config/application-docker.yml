@@ -5,6 +5,7 @@ gmao:
     postgres: postgres
     keycloak: keycloak
     kafka: kafka
+    rabbitmq: rabbitmq
 
 eureka:
   instance:

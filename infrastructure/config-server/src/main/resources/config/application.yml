@@ -8,6 +8,7 @@ gmao:
     postgres: localhost
     keycloak: localhost
     kafka: localhost
+    rabbitmq: localhost
 
 spring:
   kafka:
@@ -21,6 +22,17 @@ spring:
       properties:
         # Kafka arrêté : la demande de l'utilisateur n'attend pas plus de 2 s
         max.block.ms: 2000
+  rabbitmq:
+    host: ${gmao.hosts.rabbitmq}
+    username: ${RABBITMQ_USER}
+    password: ${RABBITMQ_PASSWORD}
+    listener:
+      simple:
+        # Après 3 essais, le message part dans la file de rejet (nom.dlq)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: 2
   cloud:
     openfeign:
       client:
