@@ -6,6 +6,12 @@ spring:
   cloud:
     config:
       enabled: false
+  rabbitmq:
+    # Aucun broker pendant les tests : rien n'est lu
+    port: 1
+    listener:
+      simple:
+        auto-startup: false
   kafka:
     # Aucun broker pendant les tests : rien n'est lu, et un envoi échoue tout de suite
     bootstrap-servers: localhost:1

@@ -40,3 +40,6 @@ gmao:
   relance-demandes:
     # Demandes de pièces en attente d'envoi au Stock Service
     intervalle: PT5M
+  rappel-attente:
+    # OT en attente de pièce : contrôle toutes les heures
+    cron: "0 0 * * * *"

@@ -19,6 +19,8 @@ import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.mapper.StockMapper;
 import ma.gmao.stock.messaging.EvenementsStock;
 import ma.gmao.stock.messaging.EvenementsStock.Cause;
+import ma.gmao.stock.messaging.Notifications;
+import ma.gmao.stock.messaging.Notifications.Destinataire;
 import ma.gmao.stock.repository.FiltresReservation;
 import ma.gmao.stock.repository.PieceRepository;
 import ma.gmao.stock.repository.ReservationRepository;
@@ -42,16 +44,18 @@ public class ReservationService {
     private final AttenteService attente;
     private final AlerteService alertes;
     private final EvenementsStock evenements;
+    private final Notifications notifications;
 
     public ReservationService(ReservationRepository reservations, PieceRepository pieces,
                               MouvementService mouvements, AttenteService attente, AlerteService alertes,
-                              EvenementsStock evenements) {
+                              EvenementsStock evenements, Notifications notifications) {
         this.reservations = reservations;
         this.pieces = pieces;
         this.mouvements = mouvements;
         this.attente = attente;
         this.alertes = alertes;
         this.evenements = evenements;
+        this.notifications = notifications;
     }
 
     /** OT le plus prioritaire d'abord ; à priorité égale, la demande la plus ancienne. */
@@ -81,6 +85,10 @@ public class ReservationService {
         boolean complete = attente.estComplet(demande.otId());
         if (nouvelle) {
             evenements.reservation(demande.otId(), demande.demandeId(), Cause.DEMANDE, complete, lignes);
+            if (lignes.stream().anyMatch(ligne -> ligne.getQuantiteReservee() > 0)) {
+                notifications.prevenir(Destinataire.MAGASIN, "PIECES_A_PREPARER",
+                        "Des pièces sont à préparer pour l'ordre de travail n° " + demande.otId() + ".", false);
+            }
             // Une pièce manquante bloque l'OT : l'alerte est urgente
             lignes.forEach(ligne -> alertes.verifier(ligne.getPiece(),
                     ligne.getQuantiteManquante() > 0 ? ligne.getOtId() : null));

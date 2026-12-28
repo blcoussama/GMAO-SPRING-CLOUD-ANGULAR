@@ -88,6 +88,8 @@ Paramètres facultatifs, en plus de `page` (à partir de 0) et `size` (20 par d�
 
 Un événement est publié après la validation de la transaction, et traité une seule fois (`evenement_traite`). Après 3 essais, un message en erreur part dans `<topic>.DLT`.
 
+Le magasinier est prévenu des pièces à préparer par une demande de notification (RabbitMQ, exchange `notifications`).
+
 ## Base de données
 
 Les tables sont créées au démarrage par les migrations Flyway (`src/main/resources/db/migration`) ; Hibernate vérifie seulement qu'elles correspondent aux entités. Une migration déjà fusionnée ne se modifie pas : ajouter un fichier `V<n>__<description>.sql`. Aucune pièce n'est insérée au départ.

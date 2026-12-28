@@ -1,10 +1,40 @@
-# Infrastructure locale de la GMAO : PostgreSQL, Kafka, Kafka UI, RabbitMQ, Keycloak.
-# Les services Spring et le front s'ajouteront à ce fichier plus tard ;
-# en attendant, chaque service se lance depuis l'IDE contre ces conteneurs.
-# Démarrage : docker compose up -d (depuis ce dossier, avec un fichier .env
-# copié de .env.example).
+# GMAO complète : infrastructure, services Spring et supervision des e-mails de test.
+# Démarrage (depuis ce dossier, avec un fichier .env copié de .env.example) :
+#   docker compose up -d --build                 tout
+#   docker compose up -d postgres keycloak kafka rabbitmq   l'infrastructure seule, services lancés depuis l'IDE
 
 name: gmao
+
+# Réglages communs aux services Spring
+x-service: &service
+  restart: on-failure
+  depends_on:
+    config-server:
+      condition: service_healthy
+    eureka-server:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+    keycloak:
+      condition: service_healthy
+
+x-environnement: &environnement
+  SPRING_PROFILES_ACTIVE: docker
+  CONFIG_SERVER_URL: http://config-server:8888
+  DB_USERNAME: ${POSTGRES_USER:?à définir dans .env}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?à définir dans .env}
+  RABBITMQ_USER: ${RABBITMQ_USER:?à définir dans .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?à définir dans .env}
+
+x-sante: &sante
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 30s
 
 services:
 
@@ -149,6 +179,158 @@ services:
       timeout: 5s
       retries: 15
       start_period: 60s
+
+  # Boîte aux lettres de test : les e-mails urgents s'y lisent (http://localhost:8025), aucun ne sort.
+  # Pour de vrais envois, renseigner les variables MAIL_* dans .env
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "8025:8025"
+
+  # Services Spring : seuls la Gateway et Eureka sont publiés hors du réseau Docker
+
+  config-server:
+    restart: on-failure
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: infrastructure/config-server
+    image: gmao/config-server
+    environment:
+      # Lit les fichiers de configuration embarqués dans son image
+      SPRING_PROFILES_ACTIVE: native
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8888/actuator/health"]
+
+  eureka-server:
+    restart: on-failure
+    depends_on:
+      config-server:
+        condition: service_healthy
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: infrastructure/eureka-server
+    image: gmao/eureka-server
+    environment:
+      <<: *environnement
+    ports:
+      - "8761:8761"
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8761/actuator/health"]
+
+  api-gateway:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: infrastructure/api-gateway
+    image: gmao/api-gateway
+    environment:
+      <<: *environnement
+    ports:
+      - "8080:8080"
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8080/actuator/health"]
+
+  equipement-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/equipement-service
+    image: gmao/equipement-service
+    environment:
+      <<: *environnement
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8081/actuator/health"]
+
+  maintenance-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/maintenance-service
+    image: gmao/maintenance-service
+    environment:
+      <<: *environnement
+      GMAO_MAINTENANCE_CLIENT_SECRET: ${GMAO_MAINTENANCE_CLIENT_SECRET:?à définir dans .env}
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8082/actuator/health"]
+
+  stock-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/stock-service
+    image: gmao/stock-service
+    environment:
+      <<: *environnement
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8083/actuator/health"]
+
+  achat-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/achat-service
+    image: gmao/achat-service
+    environment:
+      <<: *environnement
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8084/actuator/health"]
+
+  notification-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/notification-service
+    image: gmao/notification-service
+    environment:
+      <<: *environnement
+      GMAO_NOTIFICATION_CLIENT_SECRET: ${GMAO_NOTIFICATION_CLIENT_SECRET:?à définir dans .env}
+      MAIL_HOST: ${MAIL_HOST:-mailpit}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_AUTH: ${MAIL_AUTH:-false}
+      MAIL_STARTTLS: ${MAIL_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-gmao@localhost}
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8087/actuator/health"]
+
+  # Scénario de recette joué contre les services en marche : docker compose run --rm recette
+  recette:
+    profiles: [recette]
+    image: python:3.12-alpine
+    volumes:
+      - ./recette:/recette:ro
+    command: ["python", "-u", "/recette/recette.py"]
+    environment:
+      DEMO_TECHNICIEN_PASSWORD: ${DEMO_TECHNICIEN_PASSWORD:?à définir dans .env}
+      DEMO_RESPONSABLE_PASSWORD: ${DEMO_RESPONSABLE_PASSWORD:?à définir dans .env}
+      DEMO_MAGASINIER_PASSWORD: ${DEMO_MAGASINIER_PASSWORD:?à définir dans .env}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?à définir dans .env}
+      GMAO_BATCH_CLIENT_SECRET: ${GMAO_BATCH_CLIENT_SECRET:?à définir dans .env}
 
 volumes:
   postgres-data:

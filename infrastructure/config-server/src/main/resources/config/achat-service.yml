@@ -26,3 +26,6 @@ gmao:
     # Fournisseur simulé : confirme chaque commande après ce délai
     actif: true
     delai: PT5S
+  controle-retards:
+    # Commandes en retard : chaque jour à 07:00, heure du Maroc
+    cron: "0 0 7 * * *"

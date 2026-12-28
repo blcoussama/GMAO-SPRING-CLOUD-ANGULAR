@@ -38,6 +38,9 @@ public class HistoriqueStatut {
 
     private String commentaire;
 
+    /** Attente de pièce trop longue déjà signalée au responsable. */
+    private boolean rappelEnvoye;
+
     protected HistoriqueStatut() {
         // Exigé par JPA
     }
@@ -53,6 +56,14 @@ public class HistoriqueStatut {
 
     void terminer(Instant date) {
         this.dateFin = date;
+    }
+
+    public void marquerRappelEnvoye() {
+        this.rappelEnvoye = true;
+    }
+
+    public OrdreTravail getOrdreTravail() {
+        return ordreTravail;
     }
 
     public StatutOT getStatut() {

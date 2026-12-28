@@ -26,6 +26,7 @@ spring:
     host: ${gmao.hosts.rabbitmq}
     username: ${RABBITMQ_USER}
     password: ${RABBITMQ_PASSWORD}
+    connection-timeout: 2s
     listener:
       simple:
         # Après 3 essais, le message part dans la file de rejet (nom.dlq)
@@ -59,6 +60,10 @@ eureka:
       enabled: true
 
 management:
+  health:
+    rabbit:
+      # RabbitMQ arrêté : les services restent joignables, seules les notifications attendent
+      enabled: false
   endpoints:
     web:
       exposure:

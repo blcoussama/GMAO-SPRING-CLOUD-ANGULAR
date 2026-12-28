@@ -6,6 +6,7 @@ import org.springframework.amqp.core.Declarables;
 import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
@@ -34,6 +35,11 @@ public class RabbitConfig {
         Binding reponse = BindingBuilder.bind(fileConfirmations).to(confirmations).with(CLE_CONFIRMATION);
         return new Declarables(commandes, confirmations, fileCommandes, fileConfirmations,
                 rejet(FILE_COMMANDES), rejet(FILE_CONFIRMATIONS), envoi, reponse);
+    }
+
+    @Bean
+    TopicExchange exchangeNotifications() {
+        return new TopicExchange("notifications");
     }
 
     private static Queue file(String nom) {
