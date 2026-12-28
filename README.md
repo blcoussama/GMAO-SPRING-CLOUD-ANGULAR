@@ -73,8 +73,8 @@ cp .env.example .env
 Démarrer toute l'application, puis charger une année d'activité fictive :
 
 ```bash
-docker compose up -d --build --wait     # la première construction dure plusieurs minutes
-docker compose run --rm donnees-demo    # une seule fois ; sans effet si les données sont déjà là
+docker compose up -d --build --wait             # la première construction dure plusieurs minutes
+docker compose run --rm --build donnees-demo    # une seule fois ; sans effet si les données sont déjà là
 ```
 
 | Adresse | Contenu |

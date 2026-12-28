@@ -288,8 +288,15 @@ for heures, code in ((26, "T-103"), (20, "C-104"), (9, "K-101"), (3, "F-102"), (
     planifier(MAINTENANT - timedelta(hours=heures), "ot", equipement, {p: p.lot[0] for p in normales})
 
 
+def sans_pieces_du_scenario(date, besoins):
+    """Les derniers jours, aucun OT ne prend les pièces de la pompe P-102 : le scénario les trouve libres."""
+    recent = date > MAINTENANT - timedelta(days=30)
+    return {p: q for p, q in besoins.items() if not (recent and p in pompe.nomenclature)}
+
+
 def entretenir(date, equipement, besoins, delai):
     """OT préventif, créé quelques jours avant l'intervention."""
+    besoins = sans_pieces_du_scenario(date, besoins)
     ot = Ot(date, equipement, besoins, None, False, preventif=True)
     intervention = date + delai
     ot.passer("EN_DIAGNOSTIC", intervention)
@@ -311,6 +318,7 @@ while file and file[0][0] <= MAINTENANT:
         action(date, *arguments)
         continue
     equipement, besoins = arguments
+    besoins = sans_pieces_du_scenario(date, besoins)
     if any(o.equipement is equipement and o.statut not in ("TERMINE", "CLOTURE", "ANNULE") for o in ots):
         continue
     ot = Ot(date, equipement, besoins, hasard.choices(("FAIBLE", "MOYENNE", "ELEVEE"), (3, 5, 2))[0],
@@ -338,6 +346,10 @@ for piece, reste, mini, maxi in ((roulement, 1, 0, 4), (joint, 6, 5, 20)):
         faits_achat[piece, mois(commande.date)]["commandee"] -= commande.quantite
 if garniture.physique == 0:
     bouger(MAINTENANT - timedelta(minutes=5), garniture, "CORRECTION_INVENTAIRE", 3, motif="Écart constaté à l'inventaire")
+
+for piece in pompe.nomenclature:
+    assert piece.physique > 0 and piece.en_commande == 0, f"{piece.reference} : stock ou commande inattendus"
+    assert not any(piece in ot.besoins and not ot.sorti for ot in ots), f"{piece.reference} : attendue par un OT"
 
 # --- Écriture du SQL ---------------------------------------------------------------------------------------------
 

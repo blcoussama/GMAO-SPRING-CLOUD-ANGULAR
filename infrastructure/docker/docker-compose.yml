@@ -362,7 +362,7 @@ services:
       <<: *sante
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4200/"]
 
-  # Jeu de données de démonstration (une année d'activité) : docker compose run --rm donnees-demo
+  # Jeu de données de démonstration (une année d'activité) : docker compose run --rm --build donnees-demo
   donnees-demo:
     profiles: [demo]
     build:
