@@ -4,6 +4,7 @@ Lancement, depuis infrastructure/docker : docker compose run --rm recette
 Le script crée ses propres données (préfixe RECETTE) et n'affiche ni mot de passe ni jeton.
 """
 import base64
+import datetime
 import hashlib
 import html
 import http.cookiejar
@@ -137,8 +138,9 @@ def emails():
 print("Connexion des quatre comptes de démonstration")
 technicien, responsable, magasinier, admin = (
     Utilisateur(compte) for compte in ("technicien", "responsable", "magasinier", "admin"))
-for service in ("equipements", "ot", "pieces", "demandes-achat", "notifications/moi"):
-    if not attendre(lambda: admin.appeler("GET", f"/api/{service}?size=1")[0] == 200, 150):
+for service in ("equipements?size=1", "ot?size=1", "pieces?size=1", "demandes-achat?size=1", "notifications/moi?size=1",
+                "batch/parametres", "analytics/stock?debut=2026-01&fin=2026-01"):
+    if not attendre(lambda: admin.appeler("GET", f"/api/{service}")[0] == 200, 150):
         raise SystemExit(f"La Gateway ne joint pas /api/{service}")
 
 etape("Préparation : une pompe critique, ses pièces et leur fournisseur")
@@ -259,10 +261,49 @@ historique = responsable.lire(f"/api/equipements/{pompe}/pannes")
 verifier("panne visible dans l'historique de l'équipement",
          (historique["disponible"], [p["otNumero"] for p in historique["pannes"]]), (True, [numero]))
 
+etape("9. Temps d'arrêt de l'OT, décomposé par étape")
+aujourd_hui = datetime.date.today()
+periode = f"debut={aujourd_hui - datetime.timedelta(days=1)}&fin={aujourd_hui + datetime.timedelta(days=1)}"
+
+
+def fait():
+    mesures = responsable.lire(f"/api/analytics/temps-arret?{periode}&equipementId={pompe}")
+    return next(o for o in mesures["ots"] if o["otId"] == ot)
+
+
+verifier("OT mesuré jusqu'à sa remise en service", attendre(lambda: fait()["termine"]))
+mesure = fait()
+verifier("total égal à la somme des quatre étapes", mesure["totalMinutes"], sum(
+    mesure[etape_ot + "Minutes"] for etape_ot in ("priseEnCharge", "diagnostic", "attentePiece", "reparation")))
+mois = aujourd_hui.strftime("%Y-%m")
+indicateurs = magasinier.lire(f"/api/analytics/stock?debut={mois}&fin={mois}")
+verifier("rupture comptée, valeur du stock calculée",
+         indicateurs["nbRuptures"] >= 1 and indicateurs["valeurStock"] > 0 and indicateurs["donneesAJour"])
+
+etape("10. L'administrateur lance le calcul mensuel")
+calcul = admin.faire("POST", "/api/batch/calcul-mensuel/lancer")
+
+
+def execution():
+    page = admin.lire("/api/batch/executions?size=50")["content"]
+    return next(e for e in page if e["id"] == calcul["id"])
+
+
+verifier("calcul terminé avec succès",
+         attendre(lambda: execution()["statut"] != "EN_COURS", 120) and execution()["statut"], "REUSSIE")
+verifier("trois jobs puis envoi au stock", [j["nom"] for j in execution()["jobs"]],
+         ["classificationAbcJob", "recalculSeuilsJob", "piecesDormantesJob", "envoiResultatsStock"])
+verifier("criticité de la pompe reportée sur ses pièces",
+         magasinier.lire(f"/api/pieces/{roulement}")["criticite"], 1)
+verifier("seuils gardés : moins de 3 mois d'historique", (lambda p: (p["stockMin"], p["stockMax"]))(
+    magasinier.lire(f"/api/pieces/{roulement}")), (0, 4))
+
 etape("12. Droits : ce que chaque rôle ne peut pas faire")
 verifier("technicien sans accès aux achats", [
     technicien.appeler("GET", chemin)[0] for chemin in ("/api/demandes-achat", "/api/commandes", "/api/fournisseurs")],
     [403, 403, 403])
+verifier("calcul mensuel réservé à l'administrateur",
+         magasinier.appeler("POST", "/api/batch/calcul-mensuel/lancer")[0], 403)
 verifier("magasinier ne signale pas de panne", magasinier.appeler("POST", "/api/pannes", {
     "equipementId": pompe, "description": "x", "gravite": "FAIBLE", "avecArret": False})[0], 403)
 verifier("responsable ne sort pas de pièces", responsable.appeler(
