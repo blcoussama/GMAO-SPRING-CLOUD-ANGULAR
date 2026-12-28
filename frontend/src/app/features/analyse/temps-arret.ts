@@ -5,6 +5,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { lecture } from '../../core/api/api.service';
 import { Etat } from '../../shared/etat';
+import { Export } from '../../shared/export';
 import { Graphique } from '../../shared/graphique';
 import { Atelier, TempsArret } from '../../shared/modeles';
 import { DureePipe, TauxPipe, formaterDuree } from '../../shared/pipes';
@@ -24,6 +25,7 @@ const MAX_BARRES = 12;
   imports: [
     DureePipe,
     Etat,
+    Export,
     FormsModule,
     Graphique,
     MatFormFieldModule,
@@ -33,7 +35,10 @@ const MAX_BARRES = 12;
   ],
   template: `
     <section class="page">
-      <h1>Temps d'arrêt</h1>
+      <div class="barre">
+        <h1>Temps d'arrêt</h1>
+        <app-export chemin="analytics/temps-arret" [filtres]="filtres()" />
+      </div>
       <div class="filtres">
         <mat-form-field>
           <mat-label>Du</mat-label>
@@ -149,15 +154,16 @@ export class TempsArretEcran {
   protected readonly fin = signal(aujourdHui());
   protected readonly atelier = signal<number | null>(null);
   protected readonly regroupement = signal('EQUIPEMENT');
+  protected readonly filtres = computed(() => ({
+    debut: this.debut(),
+    fin: this.fin(),
+    atelierId: this.atelier(),
+    regroupement: this.regroupement(),
+  }));
   protected readonly ateliers = lecture<Atelier[]>(() => 'ateliers');
   protected readonly mesures = lecture<TempsArret>(
     () => (this.debut() && this.fin() ? 'analytics/temps-arret' : undefined),
-    () => ({
-      debut: this.debut(),
-      fin: this.fin(),
-      atelierId: this.atelier(),
-      regroupement: this.regroupement(),
-    }),
+    () => this.filtres(),
   );
   protected readonly titreGroupe = computed(
     () => REGROUPEMENTS.find((r) => r.valeur === this.regroupement())!.libelle,

@@ -5,6 +5,7 @@ import { MatInputModule } from '@angular/material/input';
 import { lecture } from '../../core/api/api.service';
 import { Badge } from '../../shared/badge';
 import { Etat } from '../../shared/etat';
+import { Export } from '../../shared/export';
 import { Graphique } from '../../shared/graphique';
 import { IndicateursStock } from '../../shared/modeles';
 import { DirhamsPipe, TauxPipe } from '../../shared/pipes';
@@ -15,6 +16,7 @@ import { moisAvant, moisCourant } from './periodes';
     Badge,
     DirhamsPipe,
     Etat,
+    Export,
     FormsModule,
     Graphique,
     MatFormFieldModule,
@@ -23,7 +25,10 @@ import { moisAvant, moisCourant } from './periodes';
   ],
   template: `
     <section class="page">
-      <h1>Analyse du stock</h1>
+      <div class="barre">
+        <h1>Analyse du stock</h1>
+        <app-export chemin="analytics/stock" [filtres]="filtres()" />
+      </div>
       <div class="filtres">
         <mat-form-field>
           <mat-label>De</mat-label>
@@ -147,9 +152,10 @@ export class AnalyseStock {
   protected readonly classes = ['A', 'B', 'C'];
   protected readonly debut = signal(moisAvant(moisCourant(), 11));
   protected readonly fin = signal(moisCourant());
+  protected readonly filtres = computed(() => ({ debut: this.debut(), fin: this.fin() }));
   protected readonly indicateurs = lecture<IndicateursStock>(
     () => (this.debut() && this.fin() ? 'analytics/stock' : undefined),
-    () => ({ debut: this.debut(), fin: this.fin() }),
+    () => this.filtres(),
   );
   protected readonly matrice = computed(
     () => new Map(this.indicateurs.value()?.matrice.map((c) => [c.criticite + c.classeAbc, c])),

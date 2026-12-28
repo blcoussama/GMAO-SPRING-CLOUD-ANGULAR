@@ -135,6 +135,11 @@ class Utilisateur:
             raise SystemExit(f"{methode} {chemin} : statut {statut}, {contenu}")
         return contenu
 
+    def telecharger(self, chemin):
+        requete = urllib.request.Request(PASSERELLE + chemin, headers={"Authorization": "Bearer " + self.jeton})
+        with urllib.request.urlopen(requete, timeout=30) as reponse:
+            return reponse.read()
+
     def notifie(self, type_attendu, texte):
         page = self.lire("/api/notifications/moi?size=50") or {}
         return any(n["type"] == type_attendu and texte in n["message"] for n in page.get("content", []))

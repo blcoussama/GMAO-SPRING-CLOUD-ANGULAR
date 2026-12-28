@@ -64,6 +64,22 @@ export class ApiService {
     );
   }
 
+  /** Le lien ne peut pas porter le jeton : le fichier est lu ici, puis remis au navigateur. */
+  async telecharger(chemin: string, filtres: Filtres, nom: string): Promise<void> {
+    const fichier = await firstValueFrom(
+      this.http.get(`${environment.apiUrl}/${chemin}`, {
+        params: parametres(filtres),
+        responseType: 'blob',
+      }),
+    );
+    const adresse = URL.createObjectURL(fichier);
+    const lien = document.createElement('a');
+    lien.href = adresse;
+    lien.download = nom;
+    lien.click();
+    URL.revokeObjectURL(adresse);
+  }
+
   /** erreurGeree : l'écran traite lui-même le refus, aucun message n'est affiché. */
   envoyer<T>(
     methode: 'POST' | 'PUT' | 'PATCH' | 'DELETE',

@@ -8,10 +8,13 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.util.List;
@@ -24,9 +27,12 @@ import ma.gmao.analytics.repository.FaitAchatRepository;
 import ma.gmao.analytics.service.ReferentielService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openpdf.text.pdf.PdfReader;
+import org.openpdf.text.pdf.parser.PdfTextExtractor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -119,6 +125,61 @@ class AnalyticsApiTest {
         creer(3, 102, true, "2026-10-14T08:00:00Z");
         tempsArret("ADMIN", "MOIS").andExpect(jsonPath("$.global.nbPannesAvecArret").value(0))
                 .andExpect(jsonPath("$.global.partAttentePiece").isEmpty());
+    }
+
+    /** Un OT préventif (arrêt prévu) n'est pas une panne. */
+    @Test
+    void otPreventif_neComptePasDansLesArrets() throws Exception {
+        envoyerOt("OtCree", "{\"otId\": 1, \"type\": \"PREVENTIF\", \"equipementId\": 102, \"avecArret\": false, "
+                + "\"dateDeclaration\": null, \"dateCreation\": \"2026-12-14T08:00:00Z\", "
+                + "\"technicienIds\": [\"ahmed\"]}");
+        statut(1, "TERMINE", "2026-12-14T12:00:00Z");
+        tempsArret("ADMIN", "MOIS").andExpect(jsonPath("$.global.nbPannesAvecArret").value(0));
+    }
+
+    @Test
+    void exportCsv_estLisibleParUnTableurFrancais() throws Exception {
+        when(equipements.lister(anyInt(), anyInt())).thenReturn(new EquipementClient.Equipements(List.of(
+                new EquipementClient.Equipement(102L, "=P-102", "Pompe \"A\"; secours", 1L, "Pompage", "EN_SERVICE")),
+                new EquipementClient.Page(1)));
+        creer(1, 102, true, "2026-12-14T08:00:00Z");
+        statut(1, "TERMINE", "2026-12-14T09:30:00Z");
+        byte[] fichier = exporter("temps-arret", "CSV", "2026-12-01", "2026-12-31", "RESP_MAINTENANCE")
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition",
+                        "attachment; filename=\"temps-arret-2026-12-01-2026-12-31.csv\""))
+                .andReturn().getResponse().getContentAsByteArray();
+        // Marque UTF-8, virgule décimale, guillemets doublés, et aucune formule exécutable
+        assertThat(new String(fichier, StandardCharsets.UTF_8)).startsWith("\ufeffTemps d'arrêt;Du 01/12/2026")
+                .contains("Temps d'arrêt total (h);1,5\r\n")
+                .contains("\"'=P-102 — Pompe \"\"A\"\"; secours\";1;1,5;");
+    }
+
+    @Test
+    void exportPdf_contientLesIndicateursDuStock() throws Exception {
+        mouvement(1, "ENTREE", 10, 10, "2026-12-05T10:00:00Z");
+        byte[] fichier = exporter("stock", "PDF", "2026-11", "2026-12", "MAGASINIER").andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn().getResponse().getContentAsByteArray();
+        try (PdfReader pdf = new PdfReader(fichier)) {
+            assertThat(new PdfTextExtractor(pdf).getTextFromPage(1)).contains("Indicateurs du stock", "2026-12",
+                    "Valeur immobilisée (DH)");
+        }
+    }
+
+    @Test
+    void export_respecteLesDroitsEtLaPeriode() throws Exception {
+        exporter("temps-arret", "CSV", "2026-12-01", "2026-12-31", "MAGASINIER").andExpect(status().isForbidden());
+        exporter("stock", "PDF", "2026-11", "2026-12", "TECHNICIEN").andExpect(status().isForbidden());
+        exporter("stock", "WORD", "2026-11", "2026-12", "ADMIN").andExpect(status().isBadRequest());
+        exporter("temps-arret", "CSV", "2026-12-31", "2026-12-01", "ADMIN").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PERIODE_INVALIDE"));
+    }
+
+    private ResultActions exporter(String indicateurs, String format, String debut, String fin, String role)
+            throws Exception {
+        return mvc.perform(get("/api/analytics/" + indicateurs + "/export").param("format", format)
+                .param("debut", debut).param("fin", fin).with(role(role)));
     }
 
     @Test
