@@ -13,10 +13,11 @@ Dans le scénario de démonstration, **93 % des 53 h d'arrêt** d'une pompe crit
 ## Fonctionnalités
 
 - **Ordres de travail (OT)** : une panne déclarée crée l'OT, avec une priorité tirée de la **criticité** de l'équipement. Chaque étape est tracée (qui, quand), du diagnostic à la clôture.
+- **Maintenance préventive** : intervention planifiée avant la panne, avec ses pièces réservées à l'avance.
 - **Stock de pièces de rechange** : réservation des pièces dès le diagnostic, sorties et retours, alerte au **point de commande**.
 - **Achats** : demande d'achat créée automatiquement (urgente si un OT est bloqué), validation, commande fournisseur, réception.
 - **Optimisation mensuelle du stock** (Spring Batch) : **classification ABC**, recalcul des seuils min/max d'après la consommation réelle et la criticité, détection des **pièces dormantes** (stock immobilisé).
-- **Indicateurs de performance** : temps d'arrêt décomposé (prise en charge, diagnostic, attente de pièce, réparation), **MTTR**, **MTBF**, taux de service, ruptures, valeur du stock.
+- **Indicateurs de performance** : temps d'arrêt décomposé (prise en charge, diagnostic, attente de pièce, réparation), **MTTR**, **MTBF**, taux de service, ruptures, valeur du stock ; export en **CSV** et en **PDF**.
 - **Quatre rôles** : technicien, responsable maintenance, magasinier, administrateur.
 
 ## Architecture
@@ -86,16 +87,21 @@ docker compose run --rm donnees-demo    # une seule fois ; sans effet si les don
 
 ### Jeu de démonstration
 
-50 équipements, près de 200 pièces, 8 fournisseurs et environ un an de pannes, de sorties, de ruptures et de commandes, avec les mêmes identifiants dans toutes les bases. Les dates sont calculées par rapport au jour du chargement. La pompe critique `P-102` est prête pour le scénario : il ne reste qu'un roulement `ROUL-6205` en stock, et elle en porte deux.
+50 équipements, près de 200 pièces, 8 fournisseurs et environ un an de pannes, d'entretiens préventifs, de sorties, de ruptures et de commandes, avec les mêmes identifiants dans toutes les bases. Les dates sont calculées par rapport au jour du chargement. La pompe critique `P-102` est prête pour le scénario : il ne reste qu'un roulement `ROUL-6205` en stock, et elle en porte deux.
 
-L'ordre conseillé : signaler une panne sur `P-102` et la traiter jusqu'à la clôture, **puis** lancer le calcul mensuel avec le compte `admin`. Il classe les pièces, relève les seuils du roulement et repère les pièces dormantes.
+L'ordre conseillé :
+
+1. Signaler une panne sur `P-102` et la traiter jusqu'à la clôture : rupture, achat, réception, réparation.
+2. Lancer le calcul mensuel avec le compte `admin` : il classe les pièces, relève les seuils du roulement et repère les pièces dormantes.
+3. Planifier un OT préventif sur `P-102` avec le compte `responsable`, pour éviter la panne suivante.
+4. Ouvrir « Temps d'arrêt » et exporter le rapport en PDF.
 
 ### Vérifier l'installation
 
 Deux scénarios automatiques jouent l'application de bout en bout, avec un compte par rôle. Ils créent leurs propres données, préfixées `RECETTE`.
 
 ```bash
-docker compose run --rm recette    # de la panne à la clôture, achats, notifications, calcul mensuel, droits
+docker compose run --rm recette    # de la panne à la clôture, achats, notifications, OT préventif, calcul mensuel, droits
 recette/stock-arrete.sh            # arrête le Stock Service : le reste continue, puis les demandes repartent
 ```
 
