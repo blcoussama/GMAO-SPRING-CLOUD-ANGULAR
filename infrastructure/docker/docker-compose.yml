@@ -318,6 +318,36 @@ services:
       <<: *sante
       test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8087/actuator/health"]
 
+  batch-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/batch-service
+    image: gmao/batch-service
+    environment:
+      <<: *environnement
+      GMAO_BATCH_CLIENT_SECRET: ${GMAO_BATCH_CLIENT_SECRET:?à définir dans .env}
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8085/actuator/health"]
+
+  analytics-service:
+    <<: *service
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      args:
+        MODULE: services/analytics-service
+    image: gmao/analytics-service
+    environment:
+      <<: *environnement
+      GMAO_ANALYTICS_CLIENT_SECRET: ${GMAO_ANALYTICS_CLIENT_SECRET:?à définir dans .env}
+    healthcheck:
+      <<: *sante
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8086/actuator/health"]
+
   # Scénario de recette joué contre les services en marche : docker compose run --rm recette
   recette:
     profiles: [recette]
