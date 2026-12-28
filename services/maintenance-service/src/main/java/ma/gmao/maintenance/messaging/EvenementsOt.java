@@ -55,12 +55,14 @@ public class EvenementsOt {
         }
     }
 
+    /** Un OT préventif n'a ni panne, ni gravité, ni arrêt à mesurer. */
     public void creation(OrdreTravail ot) {
         Panne panne = ot.getPanne();
         publication.publier(TOPIC, ot.getId(), new OtCree(ot.getId(), ot.getNumero(), ot.getType(),
-                ot.getEquipementId(), panne.getId(), panne.getGravite(), panne.isAvecArret(),
-                panne.getDateDeclaration(), ot.getPriorite(), ot.getStatut(), techniciens(ot),
-                panne.getDeclarantId(), ot.getDateCreation()));
+                ot.getEquipementId(), panne == null ? null : panne.getId(),
+                panne == null ? null : panne.getGravite(), panne != null && panne.isAvecArret(),
+                panne == null ? null : panne.getDateDeclaration(), ot.getPriorite(), ot.getStatut(),
+                techniciens(ot), ot.getHistorique().getFirst().getUtilisateurId(), ot.getDateCreation()));
     }
 
     /** auteurId : utilisateur qui a fait l'action ; le statut garde son propre auteur, null pour l'application. */

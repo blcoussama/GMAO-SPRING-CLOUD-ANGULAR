@@ -36,8 +36,12 @@ public class OrdreTravail {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     private TypeOT type;
 
+    /** Vide pour un OT préventif. */
     @OneToOne(fetch = FetchType.LAZY, cascade = CascadeType.PERSIST)
     private Panne panne;
+
+    /** Travail à faire d'un OT préventif ; un OT correctif est décrit par sa panne. */
+    private String description;
 
     /** Équipement (Equipement Service). */
     private Long equipementId;
@@ -90,6 +94,20 @@ public class OrdreTravail {
         changerStatut(StatutOT.CREE, panne.getDeclarantId(), null, dateCreation);
     }
 
+    /** OT préventif : sans panne, planifié dès sa création. */
+    public static OrdreTravail preventif(Long equipementId, String description, Collection<String> technicienIds,
+                                         int priorite, String auteurId, Instant date) {
+        OrdreTravail ot = new OrdreTravail();
+        ot.type = TypeOT.PREVENTIF;
+        ot.equipementId = equipementId;
+        ot.description = description;
+        ot.priorite = priorite;
+        ot.dateCreation = date;
+        technicienIds.forEach(technicien -> ot.affectations.add(new Affectation(ot, technicien, date)));
+        ot.changerStatut(StatutOT.PLANIFIE, auteurId, null, date);
+        return ot;
+    }
+
     /** Remplace les techniciens affectés ; un OT créé devient planifié. */
     public void planifier(Collection<String> technicienIds, Integer nouvellePriorite, String utilisateurId,
                           Instant date) {
@@ -125,9 +143,12 @@ public class OrdreTravail {
         changerStatut(cible, utilisateurId, commentaire, date);
     }
 
-    /** Enregistre une demande de pièces, en attente d'envoi au Stock Service. */
+    /**
+     * Enregistre une demande de pièces, en attente d'envoi au Stock Service. Un OT préventif prépare les siennes dès
+     * sa planification.
+     */
     public void demanderPieces(UUID demandeId, Map<Long, Integer> quantites, Instant date) {
-        if (statut != StatutOT.EN_DIAGNOSTIC && statut != StatutOT.EN_REPARATION) {
+        if (!peutDemanderDesPieces()) {
             throw MetierException.statutIncompatible(statut);
         }
         quantites.forEach((pieceId, quantite) ->
@@ -141,13 +162,18 @@ public class OrdreTravail {
         actualiserReservations(complete, date);
     }
 
+    private boolean peutDemanderDesPieces() {
+        return statut == StatutOT.EN_DIAGNOSTIC || statut == StatutOT.EN_REPARATION
+                || (type == TypeOT.PREVENTIF && statut == StatutOT.PLANIFIE);
+    }
+
     /**
      * Une pièce manque : l'OT passe en attente, sans intervention d'un utilisateur. Toutes réservées : la réparation
      * est autorisée, mais c'est le technicien qui la commence.
      */
     public void actualiserReservations(boolean complete, Instant date) {
         this.reservationPartielle = !complete;
-        if (!complete && (statut == StatutOT.EN_DIAGNOSTIC || statut == StatutOT.EN_REPARATION)) {
+        if (!complete && peutDemanderDesPieces()) {
             changerStatut(StatutOT.EN_ATTENTE_PIECE, null, null, date);
         }
     }
@@ -241,6 +267,10 @@ public class OrdreTravail {
 
     public Panne getPanne() {
         return panne;
+    }
+
+    public String getDescription() {
+        return panne == null ? description : panne.getDescription();
     }
 
     public Long getEquipementId() {

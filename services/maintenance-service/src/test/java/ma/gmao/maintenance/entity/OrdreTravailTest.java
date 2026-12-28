@@ -137,6 +137,38 @@ class OrdreTravailTest {
         assertThat(ot.estAffecteA(TECHNICIEN)).isFalse();
     }
 
+    @Test
+    void preventif_commencePlanifie_etPrepareSesPiecesDesCeStatut() {
+        OrdreTravail preventif = preventif();
+        assertThat(preventif.getStatut()).isEqualTo(StatutOT.PLANIFIE);
+        assertThat(preventif.getHistorique()).singleElement()
+                .extracting(HistoriqueStatut::getUtilisateurId).isEqualTo(RESPONSABLE);
+
+        UUID demande = UUID.randomUUID();
+        preventif.demanderPieces(demande, Map.of(40L, 1), plusTard());
+        preventif.enregistrerReservation(demande, true, plusTard());
+        preventif.avancer(StatutOT.EN_DIAGNOSTIC, null, TECHNICIEN, plusTard());
+        preventif.avancer(StatutOT.EN_REPARATION, null, TECHNICIEN, plusTard());
+        assertThat(preventif.getStatut()).isEqualTo(StatutOT.EN_REPARATION);
+    }
+
+    @Test
+    void preventif_quandUnePieceManque_passeEnAttente_puisSeRepareQuandElleArrive() {
+        OrdreTravail preventif = preventif();
+        UUID demande = UUID.randomUUID();
+        preventif.demanderPieces(demande, Map.of(40L, 1), plusTard());
+        preventif.enregistrerReservation(demande, false, plusTard());
+        assertThat(preventif.getStatut()).isEqualTo(StatutOT.EN_ATTENTE_PIECE);
+
+        preventif.actualiserReservations(true, plusTard());
+        preventif.avancer(StatutOT.EN_REPARATION, null, TECHNICIEN, plusTard());
+        assertThat(preventif.getStatut()).isEqualTo(StatutOT.EN_REPARATION);
+    }
+
+    private OrdreTravail preventif() {
+        return OrdreTravail.preventif(5L, "Changer le filtre", Set.of(TECHNICIEN), 2, RESPONSABLE, DEBUT);
+    }
+
     private void jusquA(StatutOT cible) {
         ot.planifier(Set.of(TECHNICIEN), null, RESPONSABLE, plusTard());
         for (StatutOT statut : new StatutOT[] {StatutOT.EN_DIAGNOSTIC, StatutOT.EN_REPARATION, StatutOT.TERMINE}) {

@@ -182,6 +182,31 @@ if dormantes:
 else:
     print("\n11. Aucune pièce dormante : charger le jeu de données de démonstration pour jouer cette étape")
 
+etape("OT préventif : une intervention planifiée avant la panne")
+demande_preventif = {"equipementId": pompe, "description": "Changer la garniture", "technicienIds": [technicien.id],
+                     "priorite": 2}
+verifier("création réservée au responsable", technicien.appeler("POST", "/api/ot", demande_preventif)[0], 403)
+preventif = responsable.faire("POST", "/api/ot", demande_preventif)
+verifier("OT sans panne, déjà planifié", (preventif["type"], preventif["statut"], preventif["panne"]),
+         ("PREVENTIF", "PLANIFIE", None))
+verifier("technicien prévenu", attendre(lambda: technicien.notifie("OT_AFFECTE", preventif["numero"])))
+prepare = technicien.faire("POST", f"/api/ot/{preventif['id']}/besoins-pieces", {
+    "lignes": [{"pieceId": garniture, "quantite": 1}]})
+verifier("pièces réservées avant l'intervention", (prepare["etat"], prepare["otStatut"]), ("COMPLETE", "PLANIFIE"))
+verifier("équipement toujours en service", responsable.lire(f"/api/equipements/{pompe}")["statut"], "EN_SERVICE")
+for statut in ("EN_DIAGNOSTIC", "EN_REPARATION"):
+    technicien.faire("PATCH", f"/api/ot/{preventif['id']}/statut", {"statut": statut})
+sortie = next(r for r in magasinier.lire(f"/api/reservations?otId={preventif['id']}")["content"])
+magasinier.faire("POST", f"/api/reservations/{sortie['id']}/sorties", {"quantite": 1})
+technicien.faire("PUT", f"/api/ot/{preventif['id']}/compte-rendu", {
+    "cause": "Usure normale", "actions": "Garniture remplacée"})
+technicien.faire("PATCH", f"/api/ot/{preventif['id']}/statut", {"statut": "TERMINE"})
+responsable.faire("POST", f"/api/ot/{preventif['id']}/validation", {"decision": "VALIDER"})
+jour = datetime.date.today().isoformat()
+time.sleep(3)
+verifier("intervention hors des temps d'arrêt", preventif["id"] in [f["otId"] for f in responsable.lire(
+    f"/api/analytics/temps-arret?debut={jour}&fin={jour}&equipementId={pompe}")["ots"]], False)
+
 etape("Notifications en temps réel, comme dans un navigateur")
 verifier("connexion refusée depuis un autre site", ouvrir_websocket(responsable, "http://autre-site")[0], 403)
 verifier("connexion depuis l'interface, jeton accepté", ouvrir_websocket(responsable, INTERFACE.rstrip("/")),

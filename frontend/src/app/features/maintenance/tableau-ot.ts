@@ -1,6 +1,6 @@
 import { Component, computed, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ApiService, lecturePage } from '../../core/api/api.service';
 import { ReferentielService } from '../../core/api/referentiel.service';
 import { Badge } from '../../shared/badge';
@@ -9,7 +9,7 @@ import { Etat } from '../../shared/etat';
 import { libelle } from '../../shared/libelles';
 import { OtResume } from '../../shared/modeles';
 import { DateMarocPipe } from '../../shared/pipes';
-import { demanderPlanification } from './planification';
+import { demanderPlanification, demanderPreventif } from './planification';
 
 const COLONNES = [
   'CREE',
@@ -27,6 +27,7 @@ const COLONNES = [
     <section class="page large">
       <div class="barre">
         <h1>Tableau des OT</h1>
+        <button mat-stroked-button (click)="creerPreventif()">Nouvel OT préventif</button>
         <a mat-flat-button routerLink="/pannes/nouvelle">Signaler une panne</a>
       </div>
       <app-etat [lecture]="liste"
@@ -43,6 +44,9 @@ const COLONNES = [
                       <a class="numero" [routerLink]="['/ot', ot.id]">{{ ot.numero }}</a>
                       <app-badge [code]="'PRIORITE_' + ot.priorite" />
                     </div>
+                    @if (ot.type === 'PREVENTIF') {
+                      <span><app-badge code="PREVENTIF" /></span>
+                    }
                     <span>{{ referentiel.equipement(ot.equipementId) }}</span>
                     <span class="discret">
                       {{ ot.technicienIds.length ? techniciens(ot) : 'Aucun technicien' }} ·
@@ -95,6 +99,7 @@ const COLONNES = [
 export class TableauOt {
   private readonly api = inject(ApiService);
   private readonly dialogues = inject(DialogueService);
+  private readonly router = inject(Router);
   protected readonly referentiel = inject(ReferentielService);
   protected readonly liste = lecturePage<OtResume>(
     () => 'ot',
@@ -110,6 +115,13 @@ export class TableauOt {
 
   protected techniciens(ot: OtResume): string {
     return ot.technicienIds.map((id) => this.referentiel.utilisateur(id)).join(', ');
+  }
+
+  protected async creerPreventif(): Promise<void> {
+    const ot = await demanderPreventif(this.api, this.dialogues, this.referentiel);
+    if (ot) {
+      await this.router.navigate(['/ot', ot.id]);
+    }
   }
 
   protected async planifier(ot: OtResume): Promise<void> {

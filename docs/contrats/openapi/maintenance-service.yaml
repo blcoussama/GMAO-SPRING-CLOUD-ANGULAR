@@ -145,6 +145,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Erreur' }
+        '409':
+          description: '`EQUIPEMENT_ARCHIVE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
 
   /api/ot/{id}:
     parameters:
@@ -276,7 +281,7 @@ paths:
         Maintenance enregistre les besoins avec un `demandeId` unique, puis appelle `POST /internal/reservations` du Stock avec la priorité de l'OT.
         - Réponse du Stock partielle → l'OT passe EN_ATTENTE_PIECE ; `etat = PARTIELLE`.
         - Réponse complète → `etat = COMPLETE` ; le statut ne change pas.
-        - Stock indisponible (repli Resilience4j) → `202`, `etat = EN_ATTENTE_ENVOI` ; la demande est renvoyée toutes les 5 minutes
+        - Stock indisponible (repli Resilience4j) → `202`, `etat = EN_ATTENTE_ENVOI` ; la demande est renvoyée chaque minute
           par une tâche planifiée avec le même `demandeId`.
       x-roles: [TECHNICIEN, RESP_MAINTENANCE, MAGASINIER, ADMIN]
       x-restriction: Un technicien n'agit que sur les OT qui lui sont affectés (sinon 403 OT_NON_AFFECTE).

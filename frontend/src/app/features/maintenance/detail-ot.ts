@@ -30,6 +30,9 @@ const FINIS = ['TERMINE', 'CLOTURE', 'ANNULE'];
           @let ot = lectureOt.value()!;
           <div class="barre">
             <h1>{{ ot.numero }}</h1>
+            @if (preventif()) {
+              <app-badge code="PREVENTIF" />
+            }
             <app-badge [code]="ot.statut" />
             <app-badge [code]="'PRIORITE_' + ot.priorite" />
           </div> </ng-template
@@ -65,7 +68,7 @@ const FINIS = ['TERMINE', 'CLOTURE', 'ANNULE'];
         }
         <div class="deux-colonnes">
           <div class="carte">
-            <h2>Panne</h2>
+            <h2>{{ preventif() ? 'Intervention prévue' : 'Panne' }}</h2>
             <dl class="definition">
               <dt>Équipement</dt>
               <dd>
@@ -96,7 +99,7 @@ const FINIS = ['TERMINE', 'CLOTURE', 'ANNULE'];
               <dl class="definition">
                 <dt>État</dt>
                 <dd><app-badge [code]="cr.statut" /></dd>
-                <dt>Cause</dt>
+                <dt>{{ preventif() ? 'Constat' : 'Cause' }}</dt>
                 <dd>{{ cr.cause }}</dd>
                 <dt>Actions</dt>
                 <dd>{{ cr.actions }}</dd>
@@ -212,8 +215,12 @@ export class DetailOt {
   protected readonly enAttenteEnvoi = computed(
     () => !!this.ot()?.besoins.some((besoin) => besoin.etatEnvoi === 'EN_ATTENTE_ENVOI'),
   );
-  protected readonly peutDemanderPieces = computed(() =>
-    ['EN_DIAGNOSTIC', 'EN_REPARATION'].includes(this.ot()?.statut ?? ''),
+  protected readonly preventif = computed(() => this.ot()?.type === 'PREVENTIF');
+  /** Les pièces d'un OT préventif se préparent avant l'intervention. */
+  protected readonly peutDemanderPieces = computed(
+    () =>
+      ['EN_DIAGNOSTIC', 'EN_REPARATION'].includes(this.ot()?.statut ?? '') ||
+      (this.preventif() && this.ot()?.statut === 'PLANIFIE'),
   );
   protected readonly peutRediger = computed(() => {
     const ot = this.ot();
@@ -296,7 +303,12 @@ export class DetailOt {
       titre: 'Compte rendu',
       valeurs: { cause: ot.compteRendu?.cause, actions: ot.compteRendu?.actions },
       champs: [
-        { cle: 'cause', libelle: 'Cause de la panne', type: 'zone', max: 2000 },
+        {
+          cle: 'cause',
+          libelle: this.preventif() ? 'Constat' : 'Cause de la panne',
+          type: 'zone',
+          max: 2000,
+        },
         { cle: 'actions', libelle: 'Actions menées et pièces utilisées', type: 'zone', max: 4000 },
       ],
     });
