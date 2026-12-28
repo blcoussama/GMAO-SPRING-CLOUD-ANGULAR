@@ -3,7 +3,8 @@
 Une année d'activité est simulée dans l'ordre du temps : pannes, demandes de pièces, ruptures, commandes et réceptions.
 Tout en découle, donc les bases sont cohérentes entre elles : mêmes identifiants, mêmes quantités, mêmes dates.
 Les dates sont calculées par rapport à aujourd'hui ; le tirage est fixe, donc deux chargements se ressemblent beaucoup.
-Données fictives. Usage : generer.py <technicien> <responsable> <magasinier> (identifiants Keycloak)
+Les derniers jours montrent chaque situation prévue par l'application (statuts d'OT, d'achat, de stock…).
+Données fictives. Usage : generer.py <technicien> <responsable> <magasinier> <admin> (identifiants Keycloak)
 """
 import heapq
 import random
@@ -13,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-TECHNICIEN, RESPONSABLE, MAGASINIER = sys.argv[1:4]
+TECHNICIEN, RESPONSABLE, MAGASINIER, ADMIN = sys.argv[1:5]
 MAROC = ZoneInfo("Africa/Casablanca")
 MAINTENANT = datetime.now(timezone.utc).replace(microsecond=0)
 DEBUT = MAINTENANT - timedelta(days=425)
@@ -64,6 +65,9 @@ class Piece:
         self.en_commande = 0
         self.reservee = 0
         self.dormante = False
+        self.verrouillee = False
+        # Résultats du calcul mensuel, remplis à la fin de la simulation
+        self.classe, self.criticite, self.dormance = "C", 3, "ACTIVE"
         pieces.append(self)
 
 
@@ -124,7 +128,7 @@ for piece in dormantes[1:4]:
 
 # --- Simulation --------------------------------------------------------------------------------------------------
 
-mouvements, commandes, ots = [], [], []
+mouvements, demandes, commandes, ots = [], [], [], []
 faits_stock = defaultdict(lambda: {"demandes": 0, "ruptures": 0, "consommation": 0, "sorties": 0, "valeur": None})
 faits_achat = defaultdict(lambda: {"alertes": 0, "commandee": 0, "recue": 0})
 en_attente = []
@@ -153,12 +157,21 @@ def bouger(date, piece, type_mouvement, variation, ot=None, commande=None, motif
         fait["sorties"] += type_mouvement == "SORTIE_OT"
 
 
-class Commande:
-    def __init__(self, date, piece, quantite, ot, delai):
-        self.id = PREMIER_ID + len(commandes)
+class Demande:
+    """Demande d'achat ; statut COMMANDEE dès qu'une commande la reprend."""
+
+    def __init__(self, date, piece, quantite, ot=None, origine="ALERTE", statut="COMMANDEE", motif=None):
         self.date, self.piece, self.quantite, self.ot = date, piece, quantite, ot
-        self.livraison = date + delai
-        self.reception = None
+        self.origine, self.statut, self.motif, self.commande = origine, statut, motif, None
+        demandes.append(self)
+
+
+class Commande:
+    def __init__(self, date, lignes, livraison, statut="CONFIRMEE"):
+        self.date, self.demandes, self.livraison, self.statut = date, lignes, livraison, statut
+        self.reception, self.recue, self.motif = None, {}, None
+        for demande in lignes:
+            demande.commande = self
         commandes.append(self)
 
 
@@ -172,18 +185,25 @@ def reapprovisionner(date, piece, ot=None):
     if quantite <= 0:
         return
     delai = timedelta(days=piece.delai) if ot is None else timedelta(hours=hasard.randint(20, 90))
-    commande = Commande(date + minutes(20, 300), piece, quantite, ot, delai)
+    passee = date + minutes(20, 300)
+    commande = Commande(passee, [Demande(passee - timedelta(minutes=15), piece, quantite, ot)], passee + delai)
     piece.en_commande += quantite
     faits_achat[piece, mois(date)]["alertes"] += 1
     faits_achat[piece, mois(commande.date)]["commandee"] += quantite
     planifier(commande.livraison, recevoir, commande)
 
 
+def entrer(date, commande, piece, quantite):
+    commande.recue[piece] = quantite
+    piece.en_commande -= quantite
+    faits_achat[piece, mois(date)]["recue"] += quantite
+    bouger(date, piece, "ENTREE", quantite, commande=commande)
+
+
 def recevoir(date, commande):
-    commande.reception = date
-    commande.piece.en_commande -= commande.quantite
-    faits_achat[commande.piece, mois(date)]["recue"] += commande.quantite
-    bouger(date, commande.piece, "ENTREE", commande.quantite, commande=commande)
+    commande.reception, commande.statut = date, "RECUE"
+    for demande in commande.demandes:
+        entrer(date, commande, demande.piece, demande.quantite)
     for ot in sorted(en_attente, key=lambda o: (o.priorite, o.declaration)):
         if all(piece.physique >= quantite for piece, quantite in ot.besoins.items()):
             en_attente.remove(ot)
@@ -214,7 +234,8 @@ class Ot:
         self.etapes = [("PLANIFIE" if preventif else "CREE", declaration, RESPONSABLE)]
         self.demande = str(uuid.UUID(int=hasard.getrandbits(128), version=4))
         self.date_demande = None
-        self.sorti = False
+        self.sorti = self.libere = False
+        self.motif, self.renvoi = "Fausse alerte", None
         ots.append(self)
 
     def passer(self, statut, date, auteur=TECHNICIEN):
@@ -249,6 +270,8 @@ def demander(date, ot):
 def servir(date, ot):
     for piece, quantite in ot.besoins.items():
         bouger(date, piece, "SORTIE_OT", -quantite, ot=ot)
+        if quantite > 1 and hasard.random() < 0.06:
+            planifier(date + minutes(5, 25), bouger, piece, "RETOUR", 1, ot, None, "Pièce non utilisée")
     ot.sorti = True
     for piece in ot.besoins:
         reapprovisionner(date, piece)
@@ -266,7 +289,7 @@ def reparer(date, ot):
 for piece in pieces:
     ancien = DEBUT - timedelta(days=hasard.randint(5, 40) + (330 if piece.dormante else 0))
     piece.physique = 0
-    bouger(ancien, piece, "CORRECTION_INVENTAIRE", hasard.randint(1, 4) if piece.dormante else piece.max,
+    bouger(ancien, piece, "CORRECTION_INVENTAIRE", hasard.randint(2, 5) if piece.dormante else piece.max,
            motif="Stock initial")
 
 for _ in range(1100):
@@ -281,11 +304,17 @@ for _ in range(1100):
         choisies += hasard.sample(cheres_montees, 1) if (cheres_montees := [
             p for p in equipement.nomenclature if not p.dormante and p.prix >= 4000]) else []
     planifier(declaration, "ot", equipement, {p: hasard.randint(*p.lot) for p in choisies})
-# Des OT récents, encore ouverts aujourd'hui
-for heures, code in ((26, "T-103"), (20, "C-104"), (9, "K-101"), (3, "F-102"), (1, "V-103"), (0.4, "C-107")):
-    equipement = next(e for e in equipements if e.code == code)
-    normales = [p for p in equipement.nomenclature if not p.dormante and p.prix < 4000][:1]
-    planifier(MAINTENANT - timedelta(hours=heures), "ot", equipement, {p: p.lot[0] for p in normales})
+
+
+def inventorier(date, piece, ecart):
+    if piece.physique + ecart > 0:
+        bouger(date, piece, "CORRECTION_INVENTAIRE", ecart, motif="Écart constaté à l'inventaire trimestriel")
+        reapprovisionner(date, piece)
+
+
+for trimestre in range(4):
+    for piece in hasard.sample(courantes, 5):
+        planifier(DEBUT + timedelta(days=80 + 90 * trimestre), inventorier, piece, hasard.choice((-1, -1, 1)))
 
 
 def sans_pieces_du_scenario(date, besoins):
@@ -340,16 +369,295 @@ for piece, reste, mini, maxi in ((roulement, 1, 0, 4), (joint, 6, 5, 20)):
     if piece.physique != reste:
         bouger(MAINTENANT - timedelta(minutes=5), piece, "CORRECTION_INVENTAIRE", reste - piece.physique,
                motif="Écart constaté à l'inventaire")
-    for commande in [c for c in commandes if c.piece is piece and c.reception is None]:
+    for commande in [c for c in commandes if c.demandes[0].piece is piece and c.reception is None]:
         commandes.remove(commande)
+        demandes.remove(commande.demandes[0])
         piece.en_commande = 0
-        faits_achat[piece, mois(commande.date)]["commandee"] -= commande.quantite
+        faits_achat[piece, mois(commande.date)]["commandee"] -= commande.demandes[0].quantite
 if garniture.physique == 0:
     bouger(MAINTENANT - timedelta(minutes=5), garniture, "CORRECTION_INVENTAIRE", 3, motif="Écart constaté à l'inventaire")
+
+# --- Situations à montrer ----------------------------------------------------------------------------------------
+# Chaque statut est présent au moins une fois, avec les mêmes écritures que si un utilisateur l'avait provoqué.
+
+tirage = random.Random(7)
+prises = set(pompe.nomenclature)
+
+
+def il_y_a(heures):
+    return MAINTENANT - timedelta(hours=heures)
+
+
+def libre(piece, jours=4):
+    """Aucun mouvement récent, rien en commande et aucun OT ouvert : la pièce peut servir d'exemple."""
+    dernier = max(m[0] for m in mouvements if m[1] is piece)
+    return (piece not in prises and not piece.dormante and piece.prix < 4000 and piece.en_commande == 0
+            and dernier < MAINTENANT - timedelta(days=jours) and piece.physique > 0
+            and not any(piece in ot.besoins and not ot.sorti and ot.statut != "ANNULE" for ot in ots))
+
+
+def choisir(condition=lambda piece: True):
+    piece = next(p for p in tirage.sample(courantes, len(courantes)) if libre(p) and condition(p))
+    prises.add(piece)
+    return piece
+
+
+occupes = {o.equipement for o in ots if o.statut not in ("CLOTURE", "ANNULE")} | {pompe}
+
+
+def choisir_equipement(condition=lambda piece: True):
+    """Un équipement sans OT ouvert, et une pièce de sa nomenclature."""
+    for equipement in tirage.sample(equipements, len(equipements)):
+        for piece in equipement.nomenclature:
+            if equipement not in occupes and libre(piece) and condition(piece):
+                occupes.add(equipement)
+                prises.add(piece)
+                return equipement, piece
+    raise AssertionError("aucun équipement libre pour cette situation")
+
+
+def ouvrir(heures, equipement, besoins, etapes, gravite="MOYENNE", avec_arret=True):
+    """etapes : (statut, heures écoulées) ; les pièces sont demandées une demi-heure après le diagnostic."""
+    ot = Ot(il_y_a(heures), equipement, besoins, gravite, avec_arret)
+    for statut, depuis in etapes:
+        auteur = {"PLANIFIE": RESPONSABLE, "ANNULE": RESPONSABLE, "EN_ATTENTE_PIECE": None}.get(statut, TECHNICIEN)
+        ot.passer(statut, il_y_a(depuis), auteur)
+    if besoins:
+        diagnostic = next(date for statut, date, _ in ot.etapes if statut == "EN_DIAGNOSTIC")
+        attente = next((date for statut, date, _ in ot.etapes if statut == "EN_ATTENTE_PIECE"), None)
+        ot.date_demande = attente or diagnostic + timedelta(minutes=30)
+        for piece, quantite in besoins.items():
+            faits_stock[piece, mois(ot.date_demande)]["demandes"] += 1
+            faits_stock[piece, mois(ot.date_demande)]["ruptures"] += piece.physique < quantite
+    return ot
+
+
+def sortir(ot, heures):
+    for piece, quantite in ot.besoins.items():
+        bouger(il_y_a(heures), piece, "SORTIE_OT", -quantite, ot=ot)
+    ot.sorti = True
+
+
+def acheter(heures, piece, quantite, **details):
+    """Demande ouverte ou commandée : la quantité est attendue au magasin."""
+    demande = Demande(il_y_a(heures), piece, quantite, **details)
+    piece.en_commande += quantite
+    if demande.origine == "ALERTE":
+        faits_achat[piece, mois(demande.date)]["alertes"] += 1
+    return demande
+
+
+def commander(heures, lignes, livraison, statut="CONFIRMEE"):
+    for demande in lignes:
+        demande.statut = "COMMANDEE"
+        faits_achat[demande.piece, mois(il_y_a(heures))]["commandee"] += demande.quantite
+    return Commande(il_y_a(heures), lignes, livraison, statut)
+
+
+def au_seuil(piece):
+    """La pièce vient d'atteindre son seuil min : c'est ce qui a déclenché l'alerte."""
+    piece.min, piece.max = piece.physique, max(piece.max, piece.physique + piece.lot[1] * 2)
+    return piece.max - piece.physique
+
+
+# Ordres de travail : un par statut, et deux comptes rendus en attente
+assez = lambda piece: piece.physique >= piece.min + 3
+peu = lambda piece: piece.physique <= 6
+
+machine, piece = choisir_equipement(peu)
+bloque = ouvrir(52, machine, {piece: piece.physique + 1},
+                (("PLANIFIE", 51.5), ("EN_DIAGNOSTIC", 51), ("EN_ATTENTE_PIECE", 50)), "ELEVEE")
+commander(49, [acheter(50, piece, max(piece.max, 3), ot=bloque)], MAINTENANT + timedelta(days=1))
+machine, piece = choisir_equipement(peu)
+urgent = ouvrir(5, machine, {piece: piece.physique + 1},
+                (("PLANIFIE", 4.6), ("EN_DIAGNOSTIC", 4), ("EN_ATTENTE_PIECE", 3)))
+acheter(3, piece, max(piece.max, 3), ot=urgent, statut="CREEE")
+machine, piece = choisir_equipement(assez)
+renvoye = ouvrir(30, machine, {piece: 1}, (("PLANIFIE", 29.5), ("EN_DIAGNOSTIC", 29), ("EN_REPARATION", 28),
+                                           ("TERMINE", 26)))
+sortir(renvoye, 28.2)
+renvoye.renvoi = "Précisez la cause : usure normale ou défaut de montage ?"
+machine, piece = choisir_equipement(assez)
+annule = ouvrir(28, machine, {piece: 1}, (("PLANIFIE", 27.5), ("EN_DIAGNOSTIC", 27), ("ANNULE", 25)), "FAIBLE",
+                False)
+annule.libere, annule.motif = True, "Doublon : panne déjà traitée"
+machine, piece = choisir_equipement(assez)
+a_valider = ouvrir(20, machine, {piece: 1}, (("PLANIFIE", 19.6), ("EN_DIAGNOSTIC", 19), ("EN_REPARATION", 18),
+                                             ("TERMINE", 15)))
+sortir(a_valider, 18.2)
+machine, piece = choisir_equipement(assez)
+sortir(ouvrir(9, machine, {piece: 1}, (("PLANIFIE", 8.7), ("EN_DIAGNOSTIC", 8), ("EN_REPARATION", 6.5))), 6.8)
+machine, piece = choisir_equipement(assez)
+ouvrir(3, machine, {piece: 1}, (("PLANIFIE", 2.6), ("EN_DIAGNOSTIC", 2)), avec_arret=False)
+ouvrir(1.5, choisir_equipement()[0], {}, (("PLANIFIE", 1),), "FAIBLE", False)
+ouvrir(0.4, choisir_equipement()[0], {}, (), "ELEVEE")
+
+# Demandes d'achat : à valider, validées (même fournisseur, à regrouper), rejetée
+piece = choisir(assez)
+acheter(7, piece, au_seuil(piece), statut="CREEE")
+piece = choisir(assez)
+jumelle = choisir(lambda p: assez(p) and p.fournisseur == piece.fournisseur)
+acheter(26, piece, au_seuil(piece), statut="VALIDEE")
+acheter(25, jumelle, 5, origine="MANUELLE", statut="VALIDEE")
+Demande(il_y_a(100), choisir(assez), 20, origine="MANUELLE", statut="REJETEE", motif="Stock suffisant pour six mois")
+
+# Commandes : envoyée, en retard, reçue en partie, annulée
+acheteur = lambda heures, piece, quantite: acheter(heures, piece, quantite, origine="MANUELLE")
+commander(0.5, [acheteur(1, choisir(assez), 6)], None, "ENVOYEE")
+en_retard = commander(290, [acheteur(291, choisir(assez), 8)], MAINTENANT - timedelta(days=2))
+piece = choisir(assez)
+partielle = commander(120, [acheteur(121, piece, 10)], MAINTENANT + timedelta(days=2), "PARTIELLEMENT_RECUE")
+partielle.reception = il_y_a(22)
+entrer(partielle.reception, partielle, piece, 6)
+piece = choisir(assez)
+annulee = commander(500, [acheteur(501, piece, 4)], MAINTENANT - timedelta(days=8), "ANNULEE")
+piece.en_commande = 0
+annulee.motif = "Pièce remplacée par une nouvelle référence"
+
+# Pièces : décisions sur les dormantes, seuils verrouillés par le magasinier
+decisions = []
+for rang, (decision, type_mouvement, motif) in enumerate((
+        ("MISE_AU_REBUT", "MISE_AU_REBUT", "Joint d'étanchéité durci, inutilisable"),
+        ("RETOUR_FOURNISSEUR", "RETOUR_FOURNISSEUR", "Reprise acceptée par le fournisseur"),
+        ("NE_PLUS_RACHETER", None, "Machine remplacée l'an dernier"),
+        ("CONSERVER", None, "Révision générale prévue au printemps"))):
+    piece = next(p for p in dormantes[4:] if p.physique > 1 and p not in prises)
+    prises.add(piece)
+    date = il_y_a(24 * (12 - rang))
+    if type_mouvement:
+        bouger(date, piece, type_mouvement, -1, motif=motif)
+    elif decision == "NE_PLUS_RACHETER":
+        piece.min = piece.max = 0
+        piece.verrouillee = True
+    decisions.append((piece, decision, motif, date, mouvements[-1] if type_mouvement else None))
+choisir(assez).verrouillee = True
 
 for piece in pompe.nomenclature:
     assert piece.physique > 0 and piece.en_commande == 0, f"{piece.reference} : stock ou commande inattendus"
     assert not any(piece in ot.besoins and not ot.sorti for ot in ots), f"{piece.reference} : attendue par un OT"
+
+# --- Calcul mensuel --------------------------------------------------------------------------------------------------
+# Classes et pièces dormantes du dernier calcul (mêmes règles que le Batch Service). Les seuils restent ceux saisis à la
+# main : le premier calcul lancé pendant la démonstration les règle.
+
+debut_du_mois = MAINTENANT.astimezone(MAROC).replace(day=1, hour=2, minute=0, second=0)
+UN_AN = MAINTENANT - timedelta(days=365)
+analyses = []
+curseur = debut_du_mois
+for _ in range(12):
+    curseur = (curseur - timedelta(days=1)).replace(day=1)
+    analyses.append(curseur.strftime("%Y-%m"))
+consommee = {p: max(0, sum(faits_stock[p, m]["consommation"] for m in analyses if (p, m) in faits_stock)) * p.prix
+             for p in pieces}
+cumul, total = 0, sum(consommee.values())
+for piece in sorted(pieces, key=lambda p: (-consommee[p], p.id)):
+    montees = [e.criticite for e in equipements if piece in e.nomenclature]
+    piece.criticite = min(montees, default=3)
+    cumul += consommee[piece]
+    part = 100 * cumul / total
+    piece.classe = "C" if consommee[piece] == 0 or part > 95 else "A" if part <= 80 else "B"
+    entree = min(m[0] for m in mouvements if m[1] is piece)
+    sorties = [m[0] for m in mouvements if m[1] is piece and m[2] == "SORTIE_OT" and m[0] > UN_AN]
+    if piece.physique > 0 and entree <= UN_AN:
+        if not sorties:
+            piece.dormance = "STRATEGIQUE" if montees and piece.criticite == 1 else "DORMANTE"
+        elif len(sorties) <= 2:
+            piece.dormance = "ROTATION_LENTE"
+nb_dormantes = sum(p.dormance == "DORMANTE" for p in pieces)
+
+# (déclenchement, auteur, date, période, statut, nouvelles pièces dormantes)
+executions = []
+date = debut_du_mois
+for rang, nouvelles in enumerate((1, 0, 2, nb_dormantes - 3)):
+    periode = (date - timedelta(days=1)).strftime("%Y-%m")
+    if rang == 1:
+        # Un service arrêté : le calcul automatique échoue, l'administrateur le relance le matin
+        executions.append(("MANUEL", ADMIN, date + timedelta(hours=7, minutes=12), periode, "REUSSIE", nouvelles))
+        executions.append(("PLANIFIE", None, date, periode, "ECHOUEE", None))
+    else:
+        executions.append(("PLANIFIE", None, date, periode, "REUSSIE", nouvelles))
+    date = (date - timedelta(days=1)).replace(day=1)
+executions = [e for e in reversed(executions) if e[2] <= MAINTENANT]
+
+# Les numéros suivent les dates
+for liste, date_de in ((ots, lambda o: o.declaration), (demandes, lambda d: d.date), (commandes, lambda c: c.date)):
+    liste.sort(key=date_de)
+    for rang, element in enumerate(liste):
+        element.id = PREMIER_ID + rang
+
+# --- Notifications des derniers jours --------------------------------------------------------------------------------
+
+
+def numero(ot):
+    return f"OT-{ot.id:04d}"
+
+
+notifications = []
+
+
+def notifier(destinataire, role, type_notification, message, date, urgente=False):
+    if date <= MAINTENANT:
+        lu = date < MAINTENANT - timedelta(hours=24)
+        notifications.append((destinataire, role, type_notification, message, urgente,
+                              "EMAIL" if urgente else "IN_APP", date, lu))
+
+
+for ot in ots:
+    if ot.declaration < MAINTENANT - timedelta(days=4):
+        continue
+    if not ot.preventif:
+        notifier(RESPONSABLE, "RESP_MAINTENANCE", "PANNE_SIGNALEE", f"Panne signalée sur l'équipement "
+                 f"{ot.equipement.code} (criticité {ot.equipement.criticite}) : {numero(ot)} créé.", ot.declaration,
+                 ot.equipement.criticite == 1)
+    for statut, date, _ in ot.etapes:
+        if statut == "PLANIFIE":
+            notifier(TECHNICIEN, None, "OT_AFFECTE", f"{numero(ot)} vous est affecté.", date)
+        elif statut == "TERMINE":
+            notifier(RESPONSABLE, "RESP_MAINTENANCE", "OT_A_VALIDER",
+                     f"{numero(ot)} est terminé : son compte rendu attend votre validation.", date)
+    if ot.besoins and ot.date_demande and ot.date_demande <= MAINTENANT:
+        notifier(MAGASINIER, "MAGASINIER", "PIECES_A_PREPARER",
+                 f"Des pièces sont à préparer pour l'ordre de travail n° {ot.id}.", ot.date_demande)
+        if ot.sorti:
+            notifier(TECHNICIEN, None, "PIECES_PRETES", f"{numero(ot)} : toutes vos pièces sont prêtes au magasin.",
+                     ot.date_demande)
+notifier(TECHNICIEN, None, "COMPTE_RENDU_RENVOYE",
+         f"{numero(renvoye)} : compte rendu à corriger. {renvoye.renvoi}", il_y_a(24.5))
+notifier(RESPONSABLE, "RESP_MAINTENANCE", "OT_ATTENTE_PIECE_PROLONGEE",
+         f"{numero(bloque)} attend une pièce depuis plus de 24 heures.", il_y_a(25.5), True)
+for demande in demandes:
+    if demande.origine == "ALERTE" and demande.date > MAINTENANT - timedelta(days=4):
+        notifier(MAGASINIER, "MAGASINIER", "DEMANDE_ACHAT_CREEE",
+                 f"Demande d'achat urgente n° {demande.id} : un ordre de travail attend cette pièce." if demande.ot
+                 else f"Nouvelle demande d'achat n° {demande.id} à valider.", demande.date, demande.ot is not None)
+notifier(MAGASINIER, "MAGASINIER", "COMMANDE_EN_RETARD", f"CMD-{en_retard.id:04d} n'est pas entièrement reçue : "
+         f"livraison prévue le {en_retard.livraison.astimezone(MAROC):%d/%m/%Y}.", il_y_a(20), True)
+for _, _, date, _, statut, nouvelles in executions:
+    if statut == "ECHOUEE":
+        notifier(ADMIN, "ADMIN", "CALCUL_MENSUEL_ECHEC",
+                 "Le calcul mensuel a échoué : les anciens seuils restent en place. Vous pouvez le relancer.", date,
+                 True)
+    elif nouvelles:
+        notifier(MAGASINIER, "MAGASINIER", "PIECES_DORMANTES", f"Le calcul mensuel a trouvé {nouvelles} nouvelle(s) "
+                 "pièce(s) dormante(s) : décidez de leur sort.", date)
+notifications.sort(key=lambda n: n[6])
+
+# --- Contrôle : aucune situation ne manque ---------------------------------------------------------------------------
+
+
+def exiger(quoi, presents, attendus):
+    manquants = set(attendus.split()) - set(presents)
+    assert not manquants, f"{quoi} absents du jeu de données : {manquants}"
+
+
+exiger("statuts d'OT", (o.statut for o in ots),
+       "CREE PLANIFIE EN_DIAGNOSTIC EN_ATTENTE_PIECE EN_REPARATION TERMINE CLOTURE ANNULE")
+exiger("statuts de demande", (d.statut for d in demandes), "CREEE VALIDEE REJETEE COMMANDEE")
+exiger("statuts de commande", (c.statut for c in commandes), "ENVOYEE CONFIRMEE PARTIELLEMENT_RECUE RECUE ANNULEE")
+exiger("types de mouvement", (m[2] for m in mouvements),
+       "ENTREE SORTIE_OT RETOUR CORRECTION_INVENTAIRE RETOUR_FOURNISSEUR MISE_AU_REBUT")
+exiger("classes ABC", (p.classe for p in pieces), "A B C")
+exiger("états de dormance", (p.dormance for p in pieces), "ACTIVE ROTATION_LENTE DORMANTE STRATEGIQUE")
 
 # --- Écriture du SQL ---------------------------------------------------------------------------------------------
 
@@ -385,11 +693,21 @@ def base(nom, *tables):
 ouverts = [o for o in ots if o.statut not in ("CLOTURE", "ANNULE")]
 en_panne = {o.equipement for o in ouverts if o.avec_arret and o.statut != "TERMINE"}
 
+# Machines retirées de l'usine : gardées dans l'historique, absentes des calculs
+archives = [(PREMIER_ID + len(equipements), "P-090", "Ancienne pompe de relevage", 1),
+            (PREMIER_ID + len(equipements) + 1, "T-090", "Ancien tour manuel", 3)]
+
 for _ in base("equipement_db", "equipement", "ligne_nomenclature", "historique_equipement"):
     inserer("equipement", "id, code, designation, atelier_id, fabricant, date_mise_en_service, criticite, statut",
             ((e.id, e.code, e.designation, e.atelier, hasard.choice(FABRICANTS),
               (DEBUT - timedelta(days=hasard.randint(300, 4000))).date().isoformat(), e.criticite,
               "EN_PANNE" if e in en_panne else "EN_SERVICE") for e in equipements))
+    inserer("equipement", "id, code, designation, atelier_id, fabricant, date_mise_en_service, criticite, statut",
+            ((i, code, nom, atelier, FABRICANTS[0], "2009-03-16", 3, "ARCHIVE")
+             for i, code, nom, atelier in archives))
+    inserer("historique_equipement", "equipement_id, action, utilisateur_id, date_action",
+            ((i, action, RESPONSABLE, date) for i, *_ in archives
+             for action, date in (("CREATION", DEBUT), ("ARCHIVAGE", DEBUT + timedelta(days=150)))))
     inserer("historique_equipement", "equipement_id, action, utilisateur_id, date_action",
             ((e.id, "CREATION", RESPONSABLE, DEBUT) for e in equipements))
     inserer("ligne_nomenclature", "equipement_id, piece_id, quantite_montee",
@@ -402,7 +720,10 @@ for ot in ots:
     if ot.date_demande is None or ot.date_demande > MAINTENANT:
         continue
     for piece, quantite in ot.besoins.items():
-        if ot.sorti:
+        if ot.libere:
+            reservations.append((piece.id, ot.id, ot.demande, ot.priorite, quantite, 0, 0, "LIBEREE",
+                                 ot.date_demande, 0))
+        elif ot.sorti:
             reservations.append((piece.id, ot.id, ot.demande, ot.priorite, quantite, quantite, quantite, "SORTIE",
                                  ot.date_demande, 0))
         else:
@@ -412,18 +733,23 @@ for ot in ots:
                                  "COMPLETE" if reservee == quantite else "PARTIELLE", ot.date_demande, 0))
 
 mouvements.sort(key=lambda m: m[0])
-for _ in base("stock_db", "piece", "stock", "mouvement", "reservation"):
+exiger("statuts de réservation", (r[7] for r in reservations), "PARTIELLE COMPLETE SORTIE LIBEREE")
+for _ in base("stock_db", "piece", "stock", "mouvement", "reservation", "decision_dormance"):
     inserer("piece", "id, reference, designation, unite, prix_unitaire, fournisseur_id, delai_appro, classe_abc, "
                      "criticite, stock_min, stock_max, seuils_verrouilles, etat_dormance",
-            ((p.id, p.reference, p.designation, "pièce", p.prix, PREMIER_ID + p.fournisseur, p.delai, "C", 3, p.min,
-              p.max, False, "ACTIVE") for p in pieces))
+            ((p.id, p.reference, p.designation, "pièce", p.prix, PREMIER_ID + p.fournisseur, p.delai, p.classe,
+              p.criticite, p.min, p.max, p.verrouillee, p.dormance) for p in pieces))
     inserer("stock", "piece_id, emplacement, quantite_physique, quantite_reservee, quantite_en_commande, version",
             ((p.id, f"{'ABCDEF'[p.fournisseur % 6]}-{p.id % 12 + 1:02d}-{p.id % 5 + 1}", p.physique, p.reservee,
               p.en_commande, 0) for p in pieces))
-    inserer("mouvement", "piece_id, type, quantite, variation, quantite_physique_apres, ot_id, commande_id, motif, "
+    inserer("mouvement", "id, piece_id, type, quantite, variation, quantite_physique_apres, ot_id, commande_id, motif, "
                          "utilisateur_id, date_mouvement",
-            ((p.id, t, abs(v), v, apres, ot and ot.id, commande and commande.id, motif, auteur, date)
-             for date, p, t, v, apres, ot, commande, motif, auteur in mouvements))
+            ((PREMIER_ID + rang, p.id, t, abs(v), v, apres, ot and ot.id, commande and commande.id, motif, auteur,
+              date)
+             for rang, (date, p, t, v, apres, ot, commande, motif, auteur) in enumerate(mouvements)))
+    inserer("decision_dormance", "piece_id, decision, motif, auteur_id, date_decision, mouvement_id",
+            ((p.id, decision, motif, MAGASINIER, date, mouvement and PREMIER_ID + mouvements.index(mouvement))
+             for p, decision, motif, date, mouvement in decisions))
     inserer("reservation", "piece_id, ot_id, demande_id, priorite, quantite_demandee, quantite_reservee, "
                            "quantite_sortie, statut, date_demande, version", reservations)
 
@@ -437,9 +763,11 @@ for _ in base("maintenance_db", "panne", "ordre_travail", "historique_statut", "
             ((o.id, "PREVENTIF" if o.preventif else "CORRECTIF", None if o.preventif else o.id,
               ENTRETIEN if o.preventif else None, o.equipement.id, o.priorite, o.statut, o.statut == "EN_ATTENTE_PIECE",
               o.declaration, o.etapes[-1][1] if o.statut == "CLOTURE" else None, 0) for o in ots))
-    inserer("historique_statut", "ordre_travail_id, statut, date_debut, date_fin, utilisateur_id, commentaire",
+    inserer("historique_statut", "ordre_travail_id, statut, date_debut, date_fin, utilisateur_id, commentaire, "
+                                 "rappel_envoye",
             ((o.id, statut, date, o.etapes[i + 1][1] if i + 1 < len(o.etapes) else None,
-              TECHNICIEN if statut == "CREE" else auteur, "Fausse alerte" if statut == "ANNULE" else None)
+              TECHNICIEN if statut == "CREE" else auteur, o.motif if statut == "ANNULE" else None,
+              statut == "EN_ATTENTE_PIECE" and date < MAINTENANT - timedelta(hours=24))
              for o in ots for i, (statut, date, auteur) in enumerate(o.etapes)))
     inserer("affectation", "ordre_travail_id, technicien_id, date_affectation",
             ((o.id, TECHNICIEN, date) for o in ots for statut, date, _ in o.etapes if statut == "PLANIFIE"))
@@ -451,34 +779,54 @@ for _ in base("maintenance_db", "panne", "ordre_travail", "historique_statut", "
         fin = next((date for statut, date, _ in ot.etapes if statut == "TERMINE"), None)
         if fin:
             cause, actions = CONSTAT if ot.preventif else hasard.choice(CAUSES)
-            comptes_rendus.append((ot.id, cause, actions, fin, TECHNICIEN,
-                                   "VALIDE" if ot.statut == "CLOTURE" else "A_VALIDER"))
-    inserer("compte_rendu", "ordre_travail_id, cause, actions, date_saisie, auteur_id, statut", comptes_rendus)
+            comptes_rendus.append((ot.id, cause, actions, fin, TECHNICIEN, "VALIDE" if ot.statut == "CLOTURE"
+                                   else "RENVOYE" if ot.renvoi else "A_VALIDER", ot.renvoi))
+    inserer("compte_rendu", "ordre_travail_id, cause, actions, date_saisie, auteur_id, statut, commentaire_renvoi",
+            comptes_rendus)
 
 for _ in base("achat_db", "fournisseur", "demande_achat", "commande", "ligne_commande", "reception"):
     inserer("fournisseur", "id, raison_sociale, email, delai_moyen",
             ((PREMIER_ID + i, nom, f"contact{i + 1}@exemple.com", delai) for i, (nom, delai) in enumerate(FOURNISSEURS)))
-    inserer("demande_achat", "id, piece_id, fournisseur_id, ot_id, quantite, prix_unitaire, delai_appro_jours, urgente, "
-                             "origine, statut, date_creation, decideur_id, date_decision, commande_id, version",
-            ((c.id, c.piece.id, PREMIER_ID + c.piece.fournisseur, c.ot and c.ot.id, c.quantite, c.piece.prix,
-              c.piece.delai, c.ot is not None, "ALERTE", "COMMANDEE", c.date - timedelta(minutes=15), MAGASINIER,
-              c.date - timedelta(minutes=5), c.id, 0) for c in commandes))
-    inserer("commande", "id, fournisseur_id, statut, date_commande, auteur_id, date_livraison_prevue, version",
-            ((c.id, PREMIER_ID + c.piece.fournisseur, "RECUE" if c.reception else "CONFIRMEE", c.date, MAGASINIER,
-              c.livraison.astimezone(MAROC).date().isoformat(), 0) for c in commandes))
+    inserer("demande_achat", "id, piece_id, piece_ouverte_id, fournisseur_id, ot_id, quantite, prix_unitaire, "
+                             "delai_appro_jours, urgente, origine, statut, motif_rejet, date_creation, auteur_id, "
+                             "decideur_id, date_decision, commande_id, version",
+            ((d.id, d.piece.id, d.piece.id if d.statut in ("CREEE", "VALIDEE") else None,
+              PREMIER_ID + d.piece.fournisseur, d.ot and d.ot.id, d.quantite, d.piece.prix, d.piece.delai,
+              d.ot is not None, d.origine, d.statut, d.motif, d.date, MAGASINIER if d.origine == "MANUELLE" else None,
+              None if d.statut == "CREEE" else MAGASINIER,
+              None if d.statut == "CREEE" else d.date + timedelta(minutes=10), d.commande and d.commande.id, 0)
+             for d in demandes))
+    inserer("commande", "id, fournisseur_id, statut, date_commande, auteur_id, date_livraison_prevue, motif_annulation, "
+                        "annulateur_id, date_annulation, retard_signale, version",
+            ((c.id, PREMIER_ID + c.demandes[0].piece.fournisseur, c.statut, c.date, MAGASINIER,
+              c.livraison and c.livraison.astimezone(MAROC).date().isoformat(), c.motif, c.motif and MAGASINIER,
+              c.motif and c.date + timedelta(days=3), c is en_retard, 0) for c in commandes))
     inserer("ligne_commande", "commande_id, piece_id, quantite, quantite_recue, prix_unitaire, delai_appro_jours, "
                               "demande_achat_id",
-            ((c.id, c.piece.id, c.quantite, c.quantite if c.reception else 0, c.piece.prix, c.piece.delai, c.id)
-             for c in commandes))
+            ((c.id, d.piece.id, d.quantite, c.recue.get(d.piece, 0), d.piece.prix, d.piece.delai, d.id)
+             for c in commandes for d in c.demandes))
     recues = [c for c in commandes if c.reception]
     inserer("reception", "id, commande_id, date_reception, auteur_id",
             ((c.id, c.id, c.reception, MAGASINIER) for c in recues))
-    inserer("ligne_reception", "reception_id, piece_id, quantite_recue", ((c.id, c.piece.id, c.quantite) for c in recues))
+    inserer("ligne_reception", "reception_id, piece_id, quantite_recue",
+            ((c.id, piece.id, quantite) for c in recues for piece, quantite in c.recue.items()))
 
-for _ in base("batch_db", "consommation_mensuelle"):
+for _ in base("batch_db", "consommation_mensuelle", "execution_calcul"):
     inserer("consommation_mensuelle", "piece_id, mois, quantite, valeur, nb_sorties",
             ((p.id, m, f["consommation"], round(f["consommation"] * p.prix, 2), f["sorties"])
              for (p, m), f in faits_stock.items() if f["sorties"]))
+    inserer("execution_calcul", "id, declenchement, auteur_id, periode, statut, date_debut, date_fin, message_erreur, "
+                                "nouvelles_pieces_dormantes",
+            ((PREMIER_ID + rang, declenchement, auteur, periode, statut, date, date + timedelta(seconds=7),
+              "Equipement Service indisponible" if statut == "ECHOUEE" else None, nouvelles)
+             for rang, (declenchement, auteur, date, periode, statut, nouvelles) in enumerate(executions)))
+    inserer("execution_job", "execution_id, nom, statut, lus, ecrits, ignores",
+            ((PREMIER_ID + rang, nom, "REUSSIE", len(pieces), len(pieces), 0)
+             for rang, execution in enumerate(executions) if execution[4] == "REUSSIE"
+             for nom in ("classificationAbcJob", "recalculSeuilsJob", "piecesDormantesJob", "envoiResultatsStock")))
+
+for _ in base("notification_db", "notification"):
+    inserer("notification", "destinataire_id, role, type, message, urgente, canal, date_envoi, lu", notifications)
 
 ETAPES = {"CREE": 0, "PLANIFIE": 0, "EN_DIAGNOSTIC": 1, "EN_ATTENTE_PIECE": 2, "EN_REPARATION": 3}
 NOMS = ("PRISE_EN_CHARGE", "DIAGNOSTIC", "ATTENTE_PIECE", "REPARATION")
@@ -504,4 +852,4 @@ for _ in base("analytics_db", "fait_stock", "fait_achat"):
             ((p.id, m, f["alertes"], f["commandee"], f["recue"]) for (p, m), f in faits_achat.items()))
 
 print(f"{len(equipements)} équipements, {len(pieces)} pièces, {len(ots)} OT dont {len(ouverts)} ouverts, "
-      f"{len(mouvements)} mouvements, {len(commandes)} commandes", file=sys.stderr)
+      f"{len(mouvements)} mouvements, {len(commandes)} commandes, {len(notifications)} notifications", file=sys.stderr)
