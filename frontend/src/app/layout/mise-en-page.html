@@ -6,7 +6,16 @@
   }
   <a class="marque" routerLink="/tableau-de-bord">GMAO</a>
   <span class="espace"></span>
-  <!-- La cloche des notifications viendra ici. -->
+  <a
+    mat-icon-button
+    routerLink="/notifications"
+    [attr.aria-label]="'Notifications : ' + nonLues() + ' non lues'"
+    matTooltip="Notifications"
+  >
+    <mat-icon [matBadge]="nonLues()" [matBadgeHidden]="nonLues() === 0" aria-hidden="false">
+      notifications
+    </mat-icon>
+  </a>
   <span class="utilisateur">
     <span class="nom">{{ nom }}</span>
     <span class="role">{{ libelleRoles }}</span>

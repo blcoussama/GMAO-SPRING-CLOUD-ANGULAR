@@ -22,7 +22,9 @@ function lancerGarde(rolesRoute: readonly Role[] | undefined, rolesUtilisateur: 
       },
     ],
   });
-  const route = { data: rolesRoute ? { roles: rolesRoute } : {} } as unknown as ActivatedRouteSnapshot;
+  const route = {
+    data: rolesRoute ? { roles: rolesRoute } : {},
+  } as unknown as ActivatedRouteSnapshot;
   return TestBed.runInInjectionContext(() => roleGuard(route, {} as RouterStateSnapshot));
 }
 

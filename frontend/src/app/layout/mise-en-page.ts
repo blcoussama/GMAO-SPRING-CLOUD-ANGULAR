@@ -1,6 +1,7 @@
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { Component, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { MatBadgeModule } from '@angular/material/badge';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatListModule } from '@angular/material/list';
@@ -11,6 +12,7 @@ import { ActivatedRoute, RouterLink, RouterLinkActive, RouterOutlet } from '@ang
 import { map } from 'rxjs';
 import { AuthService } from '../core/auth/auth.service';
 import { LIBELLES_ROLES } from '../core/auth/roles';
+import { NotificationsService } from '../core/notifications/notifications.service';
 import { construireMenu } from './menu';
 
 /** Écran principal : en-tête (utilisateur, déconnexion), menu latéral filtré par rôle, contenu. */
@@ -24,6 +26,7 @@ import { construireMenu } from './menu';
     MatToolbarModule,
     MatListModule,
     MatIconModule,
+    MatBadgeModule,
     MatButtonModule,
     MatTooltipModule,
   ],
@@ -32,6 +35,8 @@ import { construireMenu } from './menu';
 })
 export class MiseEnPage {
   private readonly auth = inject(AuthService);
+  private readonly notifications = inject(NotificationsService);
+  protected readonly nonLues = this.notifications.nonLues;
   protected readonly nom = this.auth.nomAffiche();
   protected readonly libelleRoles = this.auth
     .roles()
@@ -48,6 +53,10 @@ export class MiseEnPage {
       .pipe(map((etat) => etat.matches)),
     { initialValue: false },
   );
+
+  constructor() {
+    this.notifications.connecter();
+  }
 
   protected deconnecter(): void {
     void this.auth.deconnecter();

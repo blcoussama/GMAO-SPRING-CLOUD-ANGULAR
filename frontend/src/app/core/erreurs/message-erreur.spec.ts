@@ -16,7 +16,9 @@ describe('messageErreur', () => {
   });
 
   it('messageErreur_quandIndisponibleAvecMessageApi_resteServiceIndisponible', () => {
-    expect(messageErreur(erreur(503, corpsApi(503, 'X', 'Détail technique')))).toBe(MESSAGES.indisponible);
+    expect(messageErreur(erreur(503, corpsApi(503, 'X', 'Détail technique')))).toBe(
+      MESSAGES.indisponible,
+    );
   });
 
   it('messageErreur_quand401_sessionExpiree', () => {

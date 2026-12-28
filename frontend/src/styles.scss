@@ -36,4 +36,201 @@ body {
   margin: 0;
   height: 100%;
 }
-/* You can add global styles to this file, and also import other style files */
+
+// Mise en page commune à tous les écrans
+
+h1 {
+  font: var(--mat-sys-headline-small);
+  margin: 0;
+}
+
+h2 {
+  font: var(--mat-sys-title-medium);
+  margin: 0;
+}
+
+a {
+  color: var(--mat-sys-primary);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin: 0 auto;
+  max-width: 1280px;
+}
+
+.barre {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+
+  > h1,
+  > h2 {
+    flex: 1 1 auto;
+  }
+}
+
+.filtres {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+
+  mat-form-field {
+    flex: 0 1 220px;
+  }
+}
+
+.carte {
+  background: var(--mat-sys-surface-container-lowest);
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.grille {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.deux-colonnes {
+  align-items: start;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+}
+
+.indicateur {
+  .valeur {
+    font: var(--mat-sys-headline-small);
+  }
+
+  .legende {
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+.definition {
+  display: grid;
+  gap: 8px 16px;
+  grid-template-columns: max-content 1fr;
+  margin: 0;
+
+  dt {
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.defilement {
+  overflow-x: auto;
+}
+
+.tableau {
+  border-collapse: collapse;
+  width: 100%;
+
+  th,
+  td {
+    border-bottom: 1px solid var(--mat-sys-outline-variant);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: middle;
+  }
+
+  th {
+    color: var(--mat-sys-on-surface-variant);
+    font: var(--mat-sys-title-small);
+    white-space: nowrap;
+  }
+
+  tbody tr:hover {
+    background: var(--mat-sys-surface-container-low);
+  }
+
+  .nombre {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .actions {
+    text-align: right;
+    white-space: nowrap;
+  }
+}
+
+.message {
+  color: var(--mat-sys-on-surface-variant);
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+}
+
+.alerte {
+  background: #fff4dc;
+  border-left: 4px solid #fbb315;
+  border-radius: 4px;
+  margin: 0;
+  padding: 10px 14px;
+}
+
+.discret {
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// Classe doublée : passe avant l'affichage en bloc du contenu d'une boîte de dialogue
+.formulaire.formulaire {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.badge {
+  border-radius: 999px;
+  display: inline-block;
+  font: var(--mat-sys-label-medium);
+  padding: 4px 10px;
+  white-space: nowrap;
+
+  &.neutre {
+    background: #ececec;
+    color: #3b3b3b;
+  }
+
+  &.info {
+    background: #dcebfd;
+    color: #0e3d7e;
+  }
+
+  &.ok {
+    background: #dcf4e0;
+    color: #0b5116;
+  }
+
+  &.attention {
+    background: #ffecc2;
+    color: #5c3d00;
+  }
+
+  &.danger {
+    background: #fbdcdc;
+    color: #7e1517;
+  }
+}
+
+.graphique {
+  position: relative;
+  width: 100%;
+}

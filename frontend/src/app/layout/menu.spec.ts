@@ -5,7 +5,9 @@ import { construireMenu } from './menu';
 const ECRANS = routes[0].children ?? [];
 
 const liens = (roles: Role[]) =>
-  construireMenu(ECRANS, roles).flatMap((rubrique) => rubrique.entrees.map((entree) => entree.lien));
+  construireMenu(ECRANS, roles).flatMap((rubrique) =>
+    rubrique.entrees.map((entree) => entree.lien),
+  );
 
 const ECRANS_DE_TOUS = ['/tableau-de-bord', '/notifications', '/equipements'];
 
