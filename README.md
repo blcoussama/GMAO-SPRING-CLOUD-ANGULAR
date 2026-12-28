@@ -87,7 +87,7 @@ docker compose run --rm --build donnees-demo    # une seule fois ; sans effet si
 
 ### Jeu de démonstration
 
-50 équipements, près de 200 pièces, 8 fournisseurs et environ un an de pannes, d'entretiens préventifs, de sorties, de ruptures et de commandes, avec les mêmes identifiants dans toutes les bases. Les dates sont calculées par rapport au jour du chargement. La pompe critique `P-102` est prête pour le scénario : il ne reste qu'un roulement `ROUL-6205` en stock, et elle en porte deux.
+50 équipements, près de 200 pièces, 8 fournisseurs et environ un an de pannes, d'entretiens préventifs, de sorties, de ruptures et de commandes, avec les mêmes identifiants dans toutes les bases. Les dates sont calculées par rapport au jour du chargement. Les derniers jours montrent chaque situation prévue : les 8 statuts d'un OT, les achats à valider, rejetés, en retard ou reçus en partie, les six types de mouvements, les pièces dormantes et leurs décisions, les notifications de chaque rôle. La pompe critique `P-102` est prête pour le scénario : il ne reste qu'un roulement `ROUL-6205` en stock, et elle en porte deux.
 
 L'ordre conseillé :
 

@@ -13,6 +13,7 @@ compte() {
                             WHERE r.name = 'gmao' AND u.username = '$1'"
 }
 
-python3 /demo/generer.py "$(compte technicien)" "$(compte responsable)" "$(compte magasinier)" > /tmp/demo.sql
+python3 /demo/generer.py "$(compte technicien)" "$(compte responsable)" "$(compte magasinier)" \
+  "$(compte admin)" > /tmp/demo.sql
 psql -d postgres -q -v ON_ERROR_STOP=1 -o /dev/null -f /tmp/demo.sql
 echo "Jeu de données chargé. L'administrateur peut lancer le calcul mensuel."

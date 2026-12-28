@@ -386,6 +386,8 @@ services:
         condition: service_healthy
       analytics-service:
         condition: service_healthy
+      notification-service:
+        condition: service_healthy
 
   # Scénario de recette joué contre les services en marche : docker compose run --rm recette
   recette:
