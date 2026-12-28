@@ -152,6 +152,9 @@ mois = aujourd_hui.strftime("%Y-%m")
 indicateurs = magasinier.lire(f"/api/analytics/stock?debut={mois}&fin={mois}")
 verifier("rupture comptée, valeur du stock calculée",
          indicateurs["nbRuptures"] >= 1 and indicateurs["valeurStock"] > 0 and indicateurs["donneesAJour"])
+verifier("indicateurs exportés en CSV et en PDF", [responsable.telecharger(
+    f"/api/analytics/temps-arret/export?format={type_fichier}&{periode}")[:4] for type_fichier in ("CSV", "PDF")],
+    [b"\xef\xbb\xbfT", b"%PDF"])
 
 etape("10. L'administrateur lance le calcul mensuel")
 calcul = admin.faire("POST", "/api/batch/calcul-mensuel/lancer")

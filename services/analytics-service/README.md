@@ -9,7 +9,9 @@ Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Cont
 | Méthode et chemin | Rôles | Contenu |
 | --- | --- | --- |
 | `GET /api/analytics/temps-arret` | `TECHNICIEN` (ses OT), `RESP_MAINTENANCE`, `ADMIN` | Temps d'arrêt par étape, part d'attente de pièce, MTTR, MTBF ; par équipement, atelier, mois, trimestre ou année |
+| `GET /api/analytics/temps-arret/export?format=CSV\|PDF` | Comme la lecture | Mêmes filtres et mêmes valeurs, dans un fichier ; durées en heures |
 | `GET /api/analytics/stock` | `MAGASINIER`, `RESP_MAINTENANCE`, `ADMIN` | Valeur du stock, valeur immobilisée, ruptures, taux de service, matrice criticité × ABC, évolution par mois |
+| `GET /api/analytics/stock/export?format=CSV\|PDF` | Comme la lecture | Synthèse, évolution par mois et matrice, dans un fichier |
 
 ## Données
 

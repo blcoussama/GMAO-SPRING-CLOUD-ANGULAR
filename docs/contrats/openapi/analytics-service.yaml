@@ -76,6 +76,93 @@ paths:
         '401': { $ref: '#/components/responses/NonAuthentifie' }
         '403': { $ref: '#/components/responses/AccesRefuse' }
 
+  /api/analytics/temps-arret/export:
+    get:
+      tags: [TempsArret]
+      operationId: exporterTempsArret
+      summary: Exporter les temps d'arrêt en CSV ou PDF
+      description: Mêmes filtres, mêmes droits et mêmes valeurs que `GET /api/analytics/temps-arret` ; durées en heures.
+      x-roles: [TECHNICIEN, RESP_MAINTENANCE, ADMIN]
+      x-restriction: Un technicien n'exporte que les OT qui lui ont été affectés.
+      x-exigences: [AN-06]
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema: { type: string, enum: [CSV, PDF] }
+        - name: debut
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: fin
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: equipementId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: atelierId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: regroupement
+          in: query
+          schema:
+            type: string
+            enum: [EQUIPEMENT, ATELIER, MOIS, TRIMESTRE, ANNEE]
+            default: EQUIPEMENT
+      responses:
+        '200':
+          description: Fichier à télécharger
+          content:
+            text/csv:
+              schema: { type: string, description: 'UTF-8 avec marque d''ordre, séparateur point-virgule, virgule décimale.' }
+            application/pdf:
+              schema: { type: string, format: binary }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `PERIODE_INVALIDE`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
+  /api/analytics/stock/export:
+    get:
+      tags: [Stock]
+      operationId: exporterStock
+      summary: Exporter les indicateurs du stock en CSV ou PDF
+      description: Mêmes droits et mêmes valeurs que `GET /api/analytics/stock`.
+      x-roles: [MAGASINIER, RESP_MAINTENANCE, ADMIN]
+      x-exigences: [AN-06]
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema: { type: string, enum: [CSV, PDF] }
+        - name: debut
+          in: query
+          required: true
+          schema: { type: string, pattern: '^\d{4}-\d{2}$' }
+        - name: fin
+          in: query
+          required: true
+          schema: { type: string, pattern: '^\d{4}-\d{2}$' }
+      responses:
+        '200':
+          description: Fichier à télécharger
+          content:
+            text/csv:
+              schema: { type: string, description: 'UTF-8 avec marque d''ordre, séparateur point-virgule, virgule décimale.' }
+            application/pdf:
+              schema: { type: string, format: binary }
+        '400':
+          description: '`VALIDATION_ECHOUEE` ; `PERIODE_INVALIDE`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Erreur' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/AccesRefuse' }
+
   /api/analytics/stock:
     get:
       tags: [Stock]

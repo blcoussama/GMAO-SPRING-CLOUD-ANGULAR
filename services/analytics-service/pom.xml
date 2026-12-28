@@ -15,6 +15,10 @@
     <name>Analytics Service</name>
     <description>Indicateurs : temps d'arrêt, MTTR, MTBF, taux de service, valeur du stock</description>
 
+    <properties>
+        <openpdf.version>3.0.8</openpdf.version>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -81,6 +85,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
+
+        <!-- Export des indicateurs en PDF -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>${openpdf.version}</version>
         </dependency>
 
         <!-- Demandes de notification -->
