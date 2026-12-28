@@ -23,6 +23,7 @@ import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.repository.DatesPiece;
 import ma.gmao.stock.repository.MouvementRepository;
 import ma.gmao.stock.repository.PieceRepository;
+import ma.gmao.stock.repository.ReservationRepository;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,8 @@ class PieceServiceTest {
     private PieceRepository pieces;
     @Mock
     private MouvementRepository mouvements;
+    @Mock
+    private ReservationRepository reservations;
     @InjectMocks
     private PieceService service;
 

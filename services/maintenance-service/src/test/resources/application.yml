@@ -1,0 +1,55 @@
+# Configuration des tests : masque src/main/resources/application.yml pour démarrer
+# sans Config Server, Eureka, Keycloak ni PostgreSQL
+spring:
+  application:
+    name: maintenance-service
+  cloud:
+    config:
+      enabled: false
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 2000
+  datasource:
+    # H2 en mémoire, en mode PostgreSQL : les migrations Flyway y sont exécutées telles quelles
+    url: jdbc:h2:mem:maintenance_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  data:
+    web:
+      pageable:
+        default-page-size: 20
+        max-page-size: 1000
+        serialization-mode: via-dto
+  security:
+    oauth2:
+      client:
+        registration:
+          gmao-maintenance:
+            provider: keycloak
+            client-id: gmao-maintenance
+            client-secret: secret-de-test
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: http://localhost:8180/realms/gmao/protocol/openid-connect/token
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/gmao
+          # Jamais appelée : les tests simulent les jetons
+          jwk-set-uri: http://localhost:8180/realms/gmao/protocol/openid-connect/certs
+
+eureka:
+  client:
+    enabled: false
+
+gmao:
+  keycloak:
+    admin-url: http://localhost:8180/admin/realms/gmao
+  relance-demandes:
+    # Jamais déclenchée pendant les tests : appelée directement
+    intervalle: PT24H

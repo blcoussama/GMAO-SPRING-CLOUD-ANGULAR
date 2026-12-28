@@ -16,7 +16,7 @@ Une valeur de `.env` qui contient un espace doit être entre guillemets simples.
 
 ## API
 
-Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Contrat complet : [`docs/contrats/openapi/stock-service.yaml`](../../docs/contrats/openapi/stock-service.yaml). Les réservations, les sorties, la saisie des seuils et les chemins `/internal/**` décrits par le contrat ne sont pas encore disponibles.
+Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Contrat complet : [`docs/contrats/openapi/stock-service.yaml`](../../docs/contrats/openapi/stock-service.yaml). La saisie des seuils et `/internal/pieces/parametres`, décrits par le contrat, ne sont pas encore disponibles.
 
 | Méthode et chemin | Rôles | Effet |
 | --- | --- | --- |
@@ -27,10 +27,15 @@ Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Cont
 | `POST /api/pieces/{id}/decision-dormance` | `MAGASINIER`, `ADMIN` | Décision sur une pièce dormante |
 | `GET /api/mouvements` | Tous | Historique paginé, du plus récent au plus ancien |
 | `POST /api/mouvements` | `MAGASINIER`, `ADMIN` | Retour, correction d'inventaire, retour fournisseur ou mise au rebut |
+| `GET /api/reservations` | Tous | Réservations, OT le plus prioritaire d'abord |
+| `POST /api/reservations/{id}/sorties` | `MAGASINIER`, `ADMIN` | Remise de pièces au technicien |
+| `POST /api/reservations/{id}/transfert` | `MAGASINIER`, `ADMIN` | Quantité déplacée vers un OT plus prioritaire |
+| `POST /internal/reservations` | Tous, et `SERVICE` | Réservation demandée par Maintenance ; jamais routé par la Gateway |
 
 Paramètres facultatifs, en plus de `page` (à partir de 0) et `size` (20 par défaut, 1000 au plus) :
 
 - pièces : `recherche` (référence et désignation, sans tenir compte des majuscules), `classeAbc`, `criticite`, `sousSeuilMin`, `etatDormance`, `ids` (répété) ;
+- réservations : `otId`, `pieceId`, `statut` (répété), `aPreparer` ;
 - mouvements : `pieceId`, `otId`, `type` (répété), `debut` et `fin` (jours entiers à l'heure du Maroc, inclus tous les deux).
 
 ## Règles
@@ -44,6 +49,10 @@ Paramètres facultatifs, en plus de `page` (à partir de 0) et `size` (20 par d�
 | `CORRECTION_INVENTAIRE` | `quantitePhysiqueComptee` | Différente du stock actuel, qu'elle remplace |
 | `RETOUR_FOURNISSEUR`, `MISE_AU_REBUT` | `quantite` | Disponible |
 
+- Une demande réserve ce qui est disponible ; le reste est manquant et la réservation est `PARTIELLE`. Renvoyée avec le même `demandeId`, elle ne réserve rien de plus.
+- Une sortie au-delà du réservé exige un motif et se limite au disponible : une pièce réservée pour un autre OT n'est jamais prise.
+- Un transfert va toujours vers un OT plus prioritaire qui attend la même pièce.
+- Une correction d'inventaire sous la quantité réservée réduit les réservations des OT les moins prioritaires, les plus récentes d'abord.
 - Une décision ne porte que sur une pièce `DORMANTE`. `NE_PLUS_RACHETER` met les seuils à 0 et les verrouille ; `RETOUR_FOURNISSEUR` et `MISE_AU_REBUT` créent le mouvement du même type.
 - Chaque mouvement et chaque décision garde son auteur (identifiant Keycloak) et sa date. Ils ne sont jamais modifiés ni supprimés.
 - Deux saisies simultanées sur la même pièce : la seconde est relancée automatiquement avec le stock à jour.
@@ -52,12 +61,14 @@ Paramètres facultatifs, en plus de `page` (à partir de 0) et `size` (20 par d�
 | --- | --- | --- |
 | `VALIDATION_ECHOUEE` | 400 | Champ manquant ou invalide, message par champ dans `details` |
 | `TYPE_MOUVEMENT_INTERDIT` | 400 | `ENTREE` ou `SORTIE_OT` saisie à la main |
+| `MOTIF_OBLIGATOIRE` | 400 | Sortie au-delà du réservé sans motif |
 | `QUANTITE_OBLIGATOIRE` | 400 | Décision de retour ou de rebut sans quantité |
 | `ACCES_REFUSE` | 403 | Rôle insuffisant |
-| `PIECE_INTROUVABLE` | 404 | Identifiant inconnu |
+| `PIECE_INTROUVABLE`, `RESERVATION_INTROUVABLE` | 404 | Identifiant inconnu |
 | `REFERENCE_DEJA_UTILISEE` | 409 | Référence portée par une autre pièce |
 | `STOCK_INSUFFISANT` | 409 | Quantité supérieure au disponible |
 | `RETOUR_SUPERIEUR_AUX_SORTIES` | 409 | Retour supérieur à ce qui reste à rendre pour l'OT |
+| `RESERVATION_NON_ACTIVE`, `PIECES_DIFFERENTES`, `TRANSFERT_NON_PRIORITAIRE`, `QUANTITE_TRANSFERT_INVALIDE` | 409 | Transfert ou sortie impossible |
 | `PIECE_NON_DORMANTE` | 409 | Décision sur une pièce qui n'est pas dormante |
 
 ## Base de données

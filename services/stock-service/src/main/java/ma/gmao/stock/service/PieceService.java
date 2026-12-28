@@ -1,5 +1,6 @@
 package ma.gmao.stock.service;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -15,8 +16,10 @@ import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.mapper.StockMapper;
 import ma.gmao.stock.repository.DatesPiece;
 import ma.gmao.stock.repository.FiltresPiece;
+import ma.gmao.stock.repository.ManquePiece;
 import ma.gmao.stock.repository.MouvementRepository;
 import ma.gmao.stock.repository.PieceRepository;
+import ma.gmao.stock.repository.ReservationRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -31,10 +34,13 @@ public class PieceService {
 
     private final PieceRepository pieces;
     private final MouvementRepository mouvements;
+    private final ReservationRepository reservations;
 
-    public PieceService(PieceRepository pieces, MouvementRepository mouvements) {
+    public PieceService(PieceRepository pieces, MouvementRepository mouvements,
+                        ReservationRepository reservations) {
         this.pieces = pieces;
         this.mouvements = mouvements;
+        this.reservations = reservations;
     }
 
     /** Page de pièces triée par référence : l'ordre reste le même d'une page à l'autre. */
@@ -44,8 +50,11 @@ public class PieceService {
         Pageable pageTriee = PageRequest.of(page.getPageNumber(), page.getPageSize(), Sort.by("reference"));
         Page<Piece> trouvees = pieces.findAll(
                 FiltresPiece.avec(recherche, classeAbc, criticite, sousSeuilMin, etatDormance, ids), pageTriee);
-        Map<Long, DatesPiece> dates = dates(trouvees.map(Piece::getId).getContent());
-        return trouvees.map(piece -> StockMapper.versDto(piece, dates.get(piece.getId())));
+        List<Long> pieceIds = trouvees.map(Piece::getId).getContent();
+        Map<Long, DatesPiece> dates = dates(pieceIds);
+        Map<Long, Integer> manques = manques(pieceIds);
+        return trouvees.map(piece -> StockMapper.versDto(piece, dates.get(piece.getId()),
+                manques.getOrDefault(piece.getId(), 0)));
     }
 
     @Transactional(readOnly = true)
@@ -64,7 +73,7 @@ public class PieceService {
         Piece piece = new Piece(requete.reference(), requete.designation(), requete.unite(), requete.prixUnitaire(),
                 requete.fournisseurId(), requete.delaiAppro(), requete.stockMin(), requete.stockMax(),
                 requete.emplacement());
-        return StockMapper.versDto(enregistrer(piece), null);
+        return StockMapper.versDto(enregistrer(piece), null, 0);
     }
 
     /** Les seuils et les quantités ne changent pas ; un nouveau délai compte au calcul mensuel suivant. */
@@ -96,7 +105,9 @@ public class PieceService {
     }
 
     private PieceDto versDto(Piece piece) {
-        return StockMapper.versDto(piece, dates(List.of(piece.getId())).get(piece.getId()));
+        List<Long> pieceIds = Collections.singletonList(piece.getId());
+        return StockMapper.versDto(piece, dates(pieceIds).get(piece.getId()),
+                manques(pieceIds).getOrDefault(piece.getId(), 0));
     }
 
     /** Dates de toutes les pièces d'une page en une seule requête. */
@@ -106,5 +117,14 @@ public class PieceService {
         }
         return mouvements.datesDesPieces(pieceIds).stream()
                 .collect(Collectors.toMap(DatesPiece::pieceId, Function.identity()));
+    }
+
+    /** Quantités manquantes des OT, pour les seules pièces concernées. */
+    private Map<Long, Integer> manques(List<Long> pieceIds) {
+        if (pieceIds.isEmpty()) {
+            return Map.of();
+        }
+        return reservations.manques(pieceIds).stream()
+                .collect(Collectors.toMap(ManquePiece::pieceId, manque -> Math.toIntExact(manque.quantite())));
     }
 }

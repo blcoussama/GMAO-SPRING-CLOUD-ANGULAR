@@ -65,6 +65,36 @@ public class MetierException extends RuntimeException {
                 "La pièce n'est pas dormante : aucune décision n'est à prendre.");
     }
 
+    public static MetierException reservationIntrouvable(Long id) {
+        return new MetierException(HttpStatus.NOT_FOUND, "RESERVATION_INTROUVABLE",
+                "Aucune réservation ne porte l'identifiant " + id + ".");
+    }
+
+    public static MetierException reservationNonActive() {
+        return new MetierException(HttpStatus.CONFLICT, "RESERVATION_NON_ACTIVE",
+                "La réservation est déjà sortie ou libérée.");
+    }
+
+    public static MetierException piecesDifferentes() {
+        return new MetierException(HttpStatus.CONFLICT, "PIECES_DIFFERENTES",
+                "Les deux réservations ne portent pas sur la même pièce.");
+    }
+
+    public static MetierException transfertNonPrioritaire() {
+        return new MetierException(HttpStatus.CONFLICT, "TRANSFERT_NON_PRIORITAIRE",
+                "Le transfert n'est possible que vers un OT plus prioritaire.");
+    }
+
+    public static MetierException quantiteTransfertInvalide(int maximum, int demande) {
+        return new MetierException(HttpStatus.CONFLICT, "QUANTITE_TRANSFERT_INVALIDE",
+                "Quantité transférable : " + maximum + ", demandée : " + demande + ".");
+    }
+
+    public static MetierException motifObligatoire() {
+        return new MetierException(HttpStatus.BAD_REQUEST, "MOTIF_OBLIGATOIRE",
+                "Un motif est obligatoire pour sortir plus que la quantité réservée.");
+    }
+
     public HttpStatus getStatut() {
         return statut;
     }
