@@ -33,6 +33,11 @@ public class MetierException extends RuntimeException {
         return new MetierException(HttpStatus.CONFLICT, "EQUIPEMENT_ARCHIVE", "L'équipement est déjà archivé.");
     }
 
+    public static MetierException otEnCours() {
+        return new MetierException(HttpStatus.CONFLICT, "EQUIPEMENT_OT_EN_COURS",
+                "L'équipement a un ordre de travail en cours : il ne peut pas être archivé.");
+    }
+
     public static MetierException pieceDejaDansNomenclature(Long pieceId) {
         return new MetierException(HttpStatus.CONFLICT, "PIECE_DEJA_DANS_NOMENCLATURE",
                 "La pièce " + pieceId + " est déjà dans la nomenclature de cet équipement.");

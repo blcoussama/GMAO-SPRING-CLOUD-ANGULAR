@@ -23,6 +23,7 @@ import ma.gmao.equipement.exception.MetierException;
 import ma.gmao.equipement.repository.AtelierRepository;
 import ma.gmao.equipement.repository.EquipementRepository;
 import ma.gmao.equipement.repository.HistoriqueEquipementRepository;
+import ma.gmao.equipement.repository.OtOuvertRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,8 @@ class EquipementServiceTest {
     private AtelierRepository ateliers;
     @Mock
     private HistoriqueEquipementRepository historique;
+    @Mock
+    private OtOuvertRepository ots;
     @InjectMocks
     private EquipementService service;
 

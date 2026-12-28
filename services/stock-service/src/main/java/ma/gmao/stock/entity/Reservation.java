@@ -95,6 +95,18 @@ public class Reservation {
         actualiserStatut();
     }
 
+    /** OT clôturé ou annulé : ce qui n'est pas sorti redevient disponible. */
+    public void liberer() {
+        int nonSortie = getQuantiteASortir();
+        piece.getStock().reserver(-nonSortie);
+        this.quantiteReservee -= nonSortie;
+        this.statut = StatutReservation.LIBEREE;
+    }
+
+    public void changerPriorite(int priorite) {
+        this.priorite = priorite;
+    }
+
     private void actualiserStatut() {
         if (getQuantiteManquante() > 0) {
             this.statut = StatutReservation.PARTIELLE;

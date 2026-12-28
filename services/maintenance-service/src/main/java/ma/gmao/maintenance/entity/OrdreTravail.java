@@ -138,17 +138,16 @@ public class OrdreTravail {
     public void enregistrerReservation(UUID demandeId, boolean complete, Instant date) {
         besoins.stream().filter(besoin -> besoin.getDemandeId().equals(demandeId))
                 .forEach(BesoinPiece::marquerEnvoye);
-        if (complete) {
-            this.reservationPartielle = false;
-        } else {
-            signalerManque(date);
-        }
+        actualiserReservations(complete, date);
     }
 
-    /** Une pièce manque : l'OT passe en attente, sans intervention d'un utilisateur. */
-    private void signalerManque(Instant date) {
-        this.reservationPartielle = true;
-        if (statut == StatutOT.EN_DIAGNOSTIC || statut == StatutOT.EN_REPARATION) {
+    /**
+     * Une pièce manque : l'OT passe en attente, sans intervention d'un utilisateur. Toutes réservées : la réparation
+     * est autorisée, mais c'est le technicien qui la commence.
+     */
+    public void actualiserReservations(boolean complete, Instant date) {
+        this.reservationPartielle = !complete;
+        if (!complete && (statut == StatutOT.EN_DIAGNOSTIC || statut == StatutOT.EN_REPARATION)) {
             changerStatut(StatutOT.EN_ATTENTE_PIECE, null, null, date);
         }
     }

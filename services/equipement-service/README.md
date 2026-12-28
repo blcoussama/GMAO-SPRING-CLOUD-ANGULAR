@@ -25,6 +25,7 @@ Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Cont
 | `POST /api/equipements` | `RESP_MAINTENANCE`, `ADMIN` | Création, à l'état `EN_SERVICE` |
 | `PUT /api/equipements/{id}` | `RESP_MAINTENANCE`, `ADMIN` | Modification, dont la criticité ; l'état ne change pas |
 | `PATCH /api/equipements/{id}/archivage` | `RESP_MAINTENANCE`, `ADMIN` | Archivage |
+| `GET /api/equipements/{id}/pannes` | Tous | Historique des pannes, lu dans Maintenance ; `disponible = false` s'il ne répond pas |
 | `GET /api/equipements/{id}/nomenclature` | Tous | Pièces montées et leur quantité, dans l'ordre d'ajout |
 | `POST /api/equipements/{id}/nomenclature` | `RESP_MAINTENANCE`, `ADMIN` | Ajout d'une pièce (`pieceId`, `quantiteMontee`) |
 | `DELETE /api/equipements/{id}/nomenclature/{ligneId}` | `RESP_MAINTENANCE`, `ADMIN` | Retrait d'une pièce |
@@ -42,7 +43,8 @@ Appel interne, d'un service à l'autre, jamais routé par la Gateway :
 
 - Criticité : 1 (critique), 2 (importante) ou 3 (secondaire).
 - Le code d'un équipement est unique.
-- Un équipement déjà archivé ne peut pas l'être une seconde fois.
+- Un équipement déjà archivé, ou qui a un OT ni clôturé ni annulé, ne peut pas être archivé.
+- L'état suit les événements `ot-events` de Maintenance : `EN_PANNE` tant qu'un OT avec arrêt n'est ni terminé ni annulé, sinon `EN_SERVICE`. Un événement déjà traité est ignoré ; après 3 essais, un message en erreur part dans `ot-events.DLT`.
 - Une pièce ne figure qu'une fois dans la nomenclature d'un équipement ; pour changer sa quantité, la retirer puis l'ajouter.
 - `pieceId` désigne une pièce du Stock Service ; son existence n'est pas vérifiée ici.
 - La criticité d'une pièce est la plus grave (le plus petit chiffre) des équipements non archivés qui la contiennent. Une pièce absente de toute nomenclature n'est pas renvoyée : le service appelant lui donne la criticité 3.
@@ -56,6 +58,7 @@ Appel interne, d'un service à l'autre, jamais routé par la Gateway :
 | `EQUIPEMENT_INTROUVABLE`, `ATELIER_INTROUVABLE`, `LIGNE_NOMENCLATURE_INTROUVABLE` | 404 | Identifiant inconnu |
 | `CODE_EQUIPEMENT_DEJA_UTILISE` | 409 | Code porté par un autre équipement |
 | `EQUIPEMENT_ARCHIVE` | 409 | Équipement déjà archivé |
+| `EQUIPEMENT_OT_EN_COURS` | 409 | Archivage d'un équipement qui a un OT ouvert |
 | `PIECE_DEJA_DANS_NOMENCLATURE` | 409 | Pièce déjà présente dans la nomenclature de l'équipement |
 
 ## Base de données

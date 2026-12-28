@@ -5,8 +5,10 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import ma.gmao.equipement.dto.EquipementDto;
 import ma.gmao.equipement.dto.EquipementRequete;
+import ma.gmao.equipement.dto.HistoriquePannesDto;
 import ma.gmao.equipement.entity.StatutEquipement;
 import ma.gmao.equipement.service.EquipementService;
+import ma.gmao.equipement.service.HistoriquePannesService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -31,9 +33,11 @@ public class EquipementController {
     private static final String GESTION = "hasAnyRole('RESP_MAINTENANCE', 'ADMIN')";
 
     private final EquipementService service;
+    private final HistoriquePannesService pannes;
 
-    public EquipementController(EquipementService service) {
+    public EquipementController(EquipementService service, HistoriquePannesService pannes) {
         this.service = service;
+        this.pannes = pannes;
     }
 
     /** Aussi appelé par Analytics avec son compte de service (rôle SERVICE). */
@@ -54,6 +58,13 @@ public class EquipementController {
     @PreAuthorize("hasAnyRole('TECHNICIEN', 'RESP_MAINTENANCE', 'MAGASINIER', 'ADMIN')")
     public EquipementDto lire(@PathVariable Long id) {
         return service.lire(id);
+    }
+
+    /** Lu dans Maintenance ; réponse 200 même s'il ne répond pas, avec disponible = false. */
+    @GetMapping("/{id}/pannes")
+    @PreAuthorize("hasAnyRole('TECHNICIEN', 'RESP_MAINTENANCE', 'MAGASINIER', 'ADMIN')")
+    public HistoriquePannesDto listerPannes(@PathVariable Long id) {
+        return pannes.lire(id);
     }
 
     @PostMapping

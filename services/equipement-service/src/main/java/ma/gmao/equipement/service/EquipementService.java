@@ -15,6 +15,7 @@ import ma.gmao.equipement.repository.AtelierRepository;
 import ma.gmao.equipement.repository.EquipementRepository;
 import ma.gmao.equipement.repository.FiltresEquipement;
 import ma.gmao.equipement.repository.HistoriqueEquipementRepository;
+import ma.gmao.equipement.repository.OtOuvertRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -30,12 +31,14 @@ public class EquipementService {
     private final EquipementRepository equipements;
     private final AtelierRepository ateliers;
     private final HistoriqueEquipementRepository historique;
+    private final OtOuvertRepository ots;
 
     public EquipementService(EquipementRepository equipements, AtelierRepository ateliers,
-                             HistoriqueEquipementRepository historique) {
+                             HistoriqueEquipementRepository historique, OtOuvertRepository ots) {
         this.equipements = equipements;
         this.ateliers = ateliers;
         this.historique = historique;
+        this.ots = ots;
     }
 
     /** Page d'équipements triée par code : l'ordre reste le même d'une page à l'autre. */
@@ -80,6 +83,9 @@ public class EquipementService {
         Equipement equipement = trouver(id);
         if (equipement.estArchive()) {
             throw MetierException.equipementDejaArchive();
+        }
+        if (ots.existsByEquipementId(id)) {
+            throw MetierException.otEnCours();
         }
         equipement.archiver();
         return enregistrer(equipement, ActionEquipement.ARCHIVAGE, utilisateurId);

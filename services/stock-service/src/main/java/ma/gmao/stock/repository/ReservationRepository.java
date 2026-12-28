@@ -26,6 +26,16 @@ public interface ReservationRepository
 
     boolean existsByOtIdAndStatut(Long otId, StatutReservation statut);
 
+    List<Reservation> findByOtIdAndStatutInOrderByPieceId(Long otId, Collection<StatutReservation> statuts);
+
+    /** Réservations incomplètes, dans l'ordre où elles doivent être servies. */
+    @Query("""
+            select r from Reservation r
+            where r.piece.id = :pieceId and r.statut = ma.gmao.stock.entity.StatutReservation.PARTIELLE
+            order by r.priorite, r.dateDemande, r.id
+            """)
+    List<Reservation> enAttente(Long pieceId);
+
     /** Réservations encore en stock, des moins prioritaires et plus récentes aux plus prioritaires. */
     @Query("""
             select r from Reservation r

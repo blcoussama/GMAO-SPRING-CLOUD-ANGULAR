@@ -101,6 +101,19 @@ public class Piece {
         this.seuilsVerrouilles = true;
     }
 
+    public void fixerSeuils(int stockMin, int stockMax, boolean verrouilles) {
+        this.stockMin = stockMin;
+        this.stockMax = stockMax;
+        this.seuilsVerrouilles = verrouilles;
+    }
+
+    /** Résultat du calcul mensuel, enregistré même si les seuils sont verrouillés. */
+    public void classer(ClasseAbc classeAbc, int criticite, EtatDormance etatDormance) {
+        this.classeAbc = classeAbc;
+        this.criticite = criticite;
+        this.etatDormance = etatDormance;
+    }
+
     /** Une pièce stratégique n'est pas dormante : elle n'est pas proposée à la réduction. */
     public boolean estDormante() {
         return etatDormance == EtatDormance.DORMANTE;

@@ -33,14 +33,6 @@ spring:
         provider:
           keycloak:
             token-uri: http://${gmao.hosts.keycloak}:8180/realms/gmao/protocol/openid-connect/token
-  cloud:
-    openfeign:
-      client:
-        config:
-          default:
-            # En millisecondes : un service qui ne répond pas en 2 s est considéré comme indisponible
-            connect-timeout: 2000
-            read-timeout: 2000
 
 gmao:
   keycloak:

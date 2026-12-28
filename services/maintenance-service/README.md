@@ -49,6 +49,13 @@ OpenFeign, délai de 2 s, 3 essais, puis disjoncteur Resilience4j. Le jeton de l
 | Stock | Réservation des pièces | Réponse 202 ; demande renvoyée toutes les 5 minutes avec le même identifiant |
 | Keycloak | Liste des techniciens, gardée 5 minutes | Erreur 503 `SERVICE_INDISPONIBLE` |
 
+## Événements Kafka
+
+- **Publie** `ot-events` : création, statut, priorité, affectation, clôture et annulation d'un OT.
+- **Lit** `reservation-events` : une pièce manque → l'OT passe `EN_ATTENTE_PIECE` ; tout est réservé → la réparation est autorisée.
+
+Un événement est publié après la validation de la transaction, et traité une seule fois (`evenement_traite`). Après 3 essais, un message en erreur part dans `<topic>.DLT`.
+
 ## Tests
 
 ```bash

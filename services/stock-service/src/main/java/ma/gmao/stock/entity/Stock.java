@@ -29,6 +29,9 @@ public class Stock {
     /** Demandes d'achat ouvertes et commandes non reçues. */
     private int quantiteEnCommande;
 
+    /** Demande d'achat rejetée : pas de nouvelle alerte avant le prochain mouvement. */
+    private boolean alertesSuspendues;
+
     /** Verrou optimiste : de deux modifications simultanées, la seconde échoue et doit relire le stock. */
     @Version
     private long version;
@@ -49,6 +52,20 @@ public class Stock {
             throw new IllegalStateException("Le stock physique ne peut pas devenir négatif.");
         }
         this.quantitePhysique = nouvelleQuantite;
+        this.alertesSuspendues = false;
+    }
+
+    /** Jamais négative, même si une réception dépasse la quantité attendue. */
+    public void changerEnCommande(int variation) {
+        this.quantiteEnCommande = Math.max(0, quantiteEnCommande + variation);
+    }
+
+    public void suspendreAlertes() {
+        this.alertesSuspendues = true;
+    }
+
+    public boolean isAlertesSuspendues() {
+        return alertesSuspendues;
     }
 
     /** Réserve une quantité, ou la rend disponible si elle est négative ; seule Reservation l'appelle. */
