@@ -7,6 +7,7 @@ export const LIBELLES: Record<string, { libelle: string; ton: Ton }> = {
   EN_PANNE: { libelle: 'En panne', ton: 'danger' },
   ARCHIVE: { libelle: 'Archivé', ton: 'neutre' },
   // Ordres de travail
+  PREVENTIF: { libelle: 'Préventif', ton: 'ok' },
   CREE: { libelle: 'Créé', ton: 'info' },
   PLANIFIE: { libelle: 'Planifié', ton: 'info' },
   EN_DIAGNOSTIC: { libelle: 'En diagnostic', ton: 'info' },

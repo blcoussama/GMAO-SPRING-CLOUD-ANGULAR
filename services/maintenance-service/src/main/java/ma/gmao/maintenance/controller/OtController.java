@@ -10,6 +10,7 @@ import ma.gmao.maintenance.dto.CompteRenduRequete;
 import ma.gmao.maintenance.dto.DemandePiecesRequete;
 import ma.gmao.maintenance.dto.DemandePiecesResultatDto;
 import ma.gmao.maintenance.dto.OtDetailDto;
+import ma.gmao.maintenance.dto.OtPreventifRequete;
 import ma.gmao.maintenance.dto.OtResumeDto;
 import ma.gmao.maintenance.dto.PiecesProposeesDto;
 import ma.gmao.maintenance.dto.PlanificationRequete;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Un technicien n'accède qu'aux OT qui lui sont affectés : contrôle fait dans les services. */
@@ -61,6 +63,14 @@ public class OtController {
             Authentication authentification,
             Pageable page) {
         return ots.lister(statut, technicienId, equipementId, type, Utilisateur.de(authentification), page);
+    }
+
+    @PostMapping
+    @PreAuthorize(RESPONSABLE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public OtDetailDto creerPreventif(@Valid @RequestBody OtPreventifRequete requete,
+                                      Authentication authentification) {
+        return ots.creerPreventif(requete, Utilisateur.de(authentification));
     }
 
     @GetMapping("/{id}")

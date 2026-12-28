@@ -14,12 +14,13 @@ Depuis la racine du dépôt, après Config Server et Eureka, avec PostgreSQL et 
 
 ## API
 
-Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Contrat complet : [`docs/contrats/openapi/maintenance-service.yaml`](../../docs/contrats/openapi/maintenance-service.yaml). L'OT préventif (`POST /api/ot`) n'est pas réalisé.
+Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Contrat complet : [`docs/contrats/openapi/maintenance-service.yaml`](../../docs/contrats/openapi/maintenance-service.yaml).
 
 | Méthode et chemin | Rôles | Effet |
 | --- | --- | --- |
 | `POST /api/pannes?confirmer=` | `TECHNICIEN`, `RESP_MAINTENANCE`, `ADMIN` | Signale une panne et crée son OT |
 | `GET /api/ot`, `GET /api/ot/{id}` | Tous (technicien : ses OT) | Liste triée par priorité puis ancienneté ; fiche complète |
+| `POST /api/ot` | `RESP_MAINTENANCE`, `ADMIN` | Crée un OT préventif : sans panne, déjà planifié, hors indicateurs de temps d'arrêt |
 | `PUT /api/ot/{id}/planification` | `RESP_MAINTENANCE`, `ADMIN` | Techniciens affectés et priorité |
 | `PATCH /api/ot/{id}/statut` | `TECHNICIEN` (ses OT), `RESP_MAINTENANCE`, `ADMIN` | Passe à `EN_DIAGNOSTIC`, `EN_REPARATION` ou `TERMINE` |
 | `GET /api/ot/{id}/pieces-proposees` | Tous (technicien : ses OT) | Nomenclature de l'équipement |

@@ -49,7 +49,12 @@ const EN_COURS = ['PLANIFIE', 'EN_DIAGNOSTIC', 'EN_ATTENTE_PIECE', 'EN_REPARATIO
                   <app-badge [code]="'PRIORITE_' + ot.priorite" />
                 </div>
                 <span>{{ referentiel.equipement(ot.equipementId) }}</span>
-                <span><app-badge [code]="ot.statut" /></span>
+                <span>
+                  <app-badge [code]="ot.statut" />
+                  @if (ot.type === 'PREVENTIF') {
+                    <app-badge code="PREVENTIF" />
+                  }
+                </span>
                 <span class="discret">Créé le {{ ot.dateCreation | dateMaroc }}</span>
                 <a mat-flat-button [routerLink]="['/ot', ot.id]">Ouvrir</a>
               </article>

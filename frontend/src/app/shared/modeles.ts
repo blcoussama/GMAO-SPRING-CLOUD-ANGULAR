@@ -47,6 +47,7 @@ export interface HistoriquePannes {
 export interface OtResume {
   id: number;
   numero: string;
+  type: 'CORRECTIF' | 'PREVENTIF';
   equipementId: number;
   panneId: number | null;
   priorite: number;

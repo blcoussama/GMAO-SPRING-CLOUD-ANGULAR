@@ -130,6 +130,38 @@ class MaintenanceApiTest {
     }
 
     @Test
+    void preventif_estPlanifieEtVisibleParSonTechnicien() throws Exception {
+        String ot = creerPreventif(responsable, AHMED).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.type").value("PREVENTIF"))
+                .andExpect(jsonPath("$.statut").value("PLANIFIE"))
+                .andExpect(jsonPath("$.priorite").value(3))
+                .andExpect(jsonPath("$.description").value("Changer le filtre"))
+                .andExpect(jsonPath("$.panne").isEmpty())
+                .andReturn().getResponse().getContentAsString();
+        int id = JsonPath.read(ot, "$.id");
+        lire(id, ahmed).andExpect(status().isOk());
+        repondreStock(true);
+        demanderPieces(id, ahmed).andExpect(status().isOk()).andExpect(jsonPath("$.otStatut").value("PLANIFIE"));
+        mvc.perform(get("/api/ot").param("type", "PREVENTIF").with(responsable))
+                .andExpect(jsonPath("$.content[*].id", contains(id)));
+    }
+
+    @Test
+    void preventif_refuseRoleTechnicienInconnuEtEquipementArchive() throws Exception {
+        erreur(creerPreventif(ahmed, AHMED), 403, "ACCES_REFUSE");
+        erreur(creerPreventif(responsable, "inconnu"), 404, "TECHNICIEN_INTROUVABLE");
+        erreur(action(post("/api/ot"), responsable, "{}"), 400, "VALIDATION_ECHOUEE")
+                .andExpect(jsonPath("$.details.technicienIds").exists());
+        when(equipements.lire(POMPE)).thenReturn(new Equipement(POMPE, "P-102", 1, "ARCHIVE"));
+        erreur(creerPreventif(responsable, AHMED), 409, "EQUIPEMENT_ARCHIVE");
+    }
+
+    private ResultActions creerPreventif(RequestPostProcessor auteur, String technicien) throws Exception {
+        return action(post("/api/ot"), auteur, "{\"equipementId\": %d, \"description\": \"Changer le filtre\", "
+                .formatted(POMPE) + "\"technicienIds\": [\"" + technicien + "\"], \"priorite\": 3}");
+    }
+
+    @Test
     void signalement_quandChampsManquants_renvoie400() throws Exception {
         erreur(action(post("/api/pannes"), ahmed, "{}"), 400, "VALIDATION_ECHOUEE")
                 .andExpect(jsonPath("$.details.equipementId").exists())

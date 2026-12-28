@@ -37,7 +37,7 @@ public final class OtMapper {
                 technicienIds(ot),
                 ot.getDateCreation(),
                 ot.getDateCloture(),
-                panne == null ? null : panne.getDescription(),
+                ot.getDescription(),
                 panne == null ? null : versDto(panne),
                 ot.getHistorique().stream()
                         .map(periode -> new OtDetailDto.Historique(periode.getStatut(), periode.getDateDebut(),

@@ -197,17 +197,21 @@ CAUSES = [("Roulement usé", "Roulement remplacé, graissage, essai de 15 minute
           ("Capteur défaillant", "Capteur remplacé et position réglée."),
           ("Vibrations anormales", "Fixations resserrées, pièces usées remplacées."),
           ("Défaut électrique", "Contacteur et fusibles remplacés, câblage vérifié.")]
+ENTRETIEN = "Entretien trimestriel : contrôle, graissage et remplacement de la pièce d'usure"
+CONSTAT = ("Usure normale, aucune anomalie", "Pièce d'usure remplacée, graissage, serrages contrôlés.")
 PANNES = ["Bruit anormal", "Arrêt soudain", "Fuite visible", "Température trop élevée", "Vibrations",
           "Ne démarre plus", "Cadence en baisse", "Voyant de défaut allumé"]
 
 
 class Ot:
-    def __init__(self, declaration, equipement, besoins, gravite, avec_arret):
+    def __init__(self, declaration, equipement, besoins, gravite, avec_arret, preventif=False):
         self.id = PREMIER_ID + len(ots)
         self.declaration, self.equipement, self.besoins = declaration, equipement, besoins
         self.gravite, self.avec_arret = gravite, avec_arret
         self.priorite = max(1, equipement.criticite - 1) if gravite == "ELEVEE" else equipement.criticite
-        self.etapes = [("CREE", declaration, RESPONSABLE)]
+        self.preventif = preventif
+        # Un OT préventif est planifié dès sa création
+        self.etapes = [("PLANIFIE" if preventif else "CREE", declaration, RESPONSABLE)]
         self.demande = str(uuid.UUID(int=hasard.getrandbits(128), version=4))
         self.date_demande = None
         self.sorti = False
@@ -282,6 +286,24 @@ for heures, code in ((26, "T-103"), (20, "C-104"), (9, "K-101"), (3, "F-102"), (
     equipement = next(e for e in equipements if e.code == code)
     normales = [p for p in equipement.nomenclature if not p.dormante and p.prix < 4000][:1]
     planifier(MAINTENANT - timedelta(hours=heures), "ot", equipement, {p: p.lot[0] for p in normales})
+
+
+def entretenir(date, equipement, besoins, delai):
+    """OT préventif, créé quelques jours avant l'intervention."""
+    ot = Ot(date, equipement, besoins, None, False, preventif=True)
+    intervention = date + delai
+    ot.passer("EN_DIAGNOSTIC", intervention)
+    planifier(intervention + minutes(5, 20), demander, ot)
+
+
+# Entretien trimestriel des équipements critiques ; le prochain est déjà planifié sur P-101
+for equipement in [e for e in equipements if e.criticite == 1 and e is not pompe][:8]:
+    entretien = min((p for p in equipement.nomenclature if not p.dormante), key=lambda p: p.prix)
+    for trimestre in range(4):
+        planifier(DEBUT + timedelta(days=60 + 90 * trimestre, hours=hasard.randint(0, 200)), entretenir, equipement,
+                  {entretien: entretien.lot[0]}, timedelta(days=3))
+planifier(MAINTENANT - timedelta(hours=2), entretenir, next(e for e in equipements if e.code == "P-101"), {},
+          timedelta(days=3))
 
 while file and file[0][0] <= MAINTENANT:
     date, _, action, arguments = heapq.heappop(file)
@@ -397,10 +419,11 @@ for _ in base("maintenance_db", "panne", "ordre_travail", "historique_statut", "
               "compte_rendu"):
     inserer("panne", "id, equipement_id, description, gravite, avec_arret, date_declaration, declarant_id",
             ((o.id, o.equipement.id, hasard.choice(PANNES), o.gravite, o.avec_arret, o.declaration, TECHNICIEN)
-             for o in ots))
-    inserer("ordre_travail", "id, type, panne_id, equipement_id, priorite, statut, reservation_partielle, "
+             for o in ots if not o.preventif))
+    inserer("ordre_travail", "id, type, panne_id, description, equipement_id, priorite, statut, reservation_partielle, "
                              "date_creation, date_cloture, version",
-            ((o.id, "CORRECTIF", o.id, o.equipement.id, o.priorite, o.statut, o.statut == "EN_ATTENTE_PIECE",
+            ((o.id, "PREVENTIF" if o.preventif else "CORRECTIF", None if o.preventif else o.id,
+              ENTRETIEN if o.preventif else None, o.equipement.id, o.priorite, o.statut, o.statut == "EN_ATTENTE_PIECE",
               o.declaration, o.etapes[-1][1] if o.statut == "CLOTURE" else None, 0) for o in ots))
     inserer("historique_statut", "ordre_travail_id, statut, date_debut, date_fin, utilisateur_id, commentaire",
             ((o.id, statut, date, o.etapes[i + 1][1] if i + 1 < len(o.etapes) else None,
@@ -415,7 +438,7 @@ for _ in base("maintenance_db", "panne", "ordre_travail", "historique_statut", "
     for ot in ots:
         fin = next((date for statut, date, _ in ot.etapes if statut == "TERMINE"), None)
         if fin:
-            cause, actions = hasard.choice(CAUSES)
+            cause, actions = CONSTAT if ot.preventif else hasard.choice(CAUSES)
             comptes_rendus.append((ot.id, cause, actions, fin, TECHNICIEN,
                                    "VALIDE" if ot.statut == "CLOTURE" else "A_VALIDER"))
     inserer("compte_rendu", "ordre_travail_id, cause, actions, date_saisie, auteur_id, statut", comptes_rendus)
@@ -456,7 +479,7 @@ for _ in base("analytics_db", "fait_stock", "fait_achat"):
                 durees[ETAPES[statut]] += int((suivante - date).total_seconds())
         fin = next((date for statut, date, _ in ot.etapes if statut == "TERMINE"), None)
         en_cours = ot.statut in ETAPES
-        lignes.append((ot.id, ot.equipement.id, True, ot.avec_arret, ot.declaration, fin, ot.statut == "ANNULE",
+        lignes.append((ot.id, ot.equipement.id, not ot.preventif, ot.avec_arret, ot.declaration, fin, ot.statut == "ANNULE",
                        NOMS[ETAPES[ot.statut]] if en_cours else None, ot.etapes[-1][1] if en_cours else None, *durees))
     inserer("fait_temps_arret", "ot_id, equipement_id, correctif, avec_arret, debut, fin, annule, etape, debut_etape, "
                                 "prise_en_charge_s, diagnostic_s, attente_piece_s, reparation_s", lignes)

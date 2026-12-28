@@ -13,6 +13,7 @@ import ma.gmao.maintenance.client.AnnuaireKeycloak;
 import ma.gmao.maintenance.client.BatchClient;
 import ma.gmao.maintenance.dto.ChangementStatutRequete;
 import ma.gmao.maintenance.dto.CompteRenduRequete;
+import ma.gmao.maintenance.dto.OtPreventifRequete;
 import ma.gmao.maintenance.dto.PlanificationRequete;
 import ma.gmao.maintenance.dto.TechnicienDto;
 import ma.gmao.maintenance.dto.ValidationRequete;
@@ -20,9 +21,11 @@ import ma.gmao.maintenance.entity.Gravite;
 import ma.gmao.maintenance.entity.OrdreTravail;
 import ma.gmao.maintenance.entity.Panne;
 import ma.gmao.maintenance.entity.StatutOT;
+import ma.gmao.maintenance.entity.TypeOT;
 import ma.gmao.maintenance.messaging.EvenementsOt.OtAffectationModifiee;
 import ma.gmao.maintenance.messaging.EvenementsOt.OtAnnule;
 import ma.gmao.maintenance.messaging.EvenementsOt.OtCloture;
+import ma.gmao.maintenance.messaging.EvenementsOt.OtCree;
 import ma.gmao.maintenance.messaging.EvenementsOt.OtPrioriteModifiee;
 import ma.gmao.maintenance.messaging.EvenementsOt.OtStatutModifie;
 import ma.gmao.maintenance.messaging.PublicationEvenements.Fait;
@@ -87,6 +90,21 @@ class EvenementsOtTest {
         assertThat(evenements.stream(Fait.class)).allSatisfy(fait -> {
             assertThat(fait.topic()).isEqualTo("ot-events");
             assertThat(fait.cle()).isEqualTo(ot.getId().toString());
+        });
+    }
+
+    @Test
+    void preventif_estPublieSansPanneNiArret() {
+        service.creerPreventif(new OtPreventifRequete(5L, "Changer le filtre", Set.of("ahmed"), 3), SAMIRA);
+
+        assertThat(contenus()).singleElement().isInstanceOfSatisfying(OtCree.class, cree -> {
+            assertThat(cree.type()).isEqualTo(TypeOT.PREVENTIF);
+            assertThat(cree.statut()).isEqualTo(StatutOT.PLANIFIE);
+            assertThat(cree.avecArret()).isFalse();
+            assertThat(cree.panneId()).isNull();
+            assertThat(cree.dateDeclaration()).isNull();
+            assertThat(cree.technicienIds()).containsExactly("ahmed");
+            assertThat(cree.auteurId()).isEqualTo("samira");
         });
     }
 
