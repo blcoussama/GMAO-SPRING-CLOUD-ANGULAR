@@ -7,8 +7,28 @@ gmao:
     eureka: localhost
     postgres: localhost
     keycloak: localhost
+    kafka: localhost
 
 spring:
+  kafka:
+    bootstrap-servers: ${gmao.hosts.kafka}:9092
+    consumer:
+      # Un groupe par service : chaque service reçoit tous les événements des topics qu'il lit
+      group-id: ${spring.application.name}
+      # Un service lancé pour la première fois lit aussi les événements déjà publiés
+      auto-offset-reset: earliest
+    producer:
+      properties:
+        # Kafka arrêté : la demande de l'utilisateur n'attend pas plus de 2 s
+        max.block.ms: 2000
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            # En millisecondes : un service qui ne répond pas en 2 s est considéré comme indisponible
+            connect-timeout: 2000
+            read-timeout: 2000
   security:
     oauth2:
       resourceserver:

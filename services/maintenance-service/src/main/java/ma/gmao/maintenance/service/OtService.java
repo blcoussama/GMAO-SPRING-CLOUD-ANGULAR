@@ -20,6 +20,8 @@ import ma.gmao.maintenance.entity.StatutOT;
 import ma.gmao.maintenance.entity.TypeOT;
 import ma.gmao.maintenance.exception.MetierException;
 import ma.gmao.maintenance.mapper.OtMapper;
+import ma.gmao.maintenance.messaging.EvenementsOt;
+import ma.gmao.maintenance.messaging.EvenementsOt.Etat;
 import ma.gmao.maintenance.repository.FiltresOt;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.springframework.data.domain.Page;
@@ -35,10 +37,12 @@ public class OtService {
 
     private final OrdreTravailRepository ots;
     private final AnnuaireKeycloak annuaire;
+    private final EvenementsOt evenements;
 
-    public OtService(OrdreTravailRepository ots, AnnuaireKeycloak annuaire) {
+    public OtService(OrdreTravailRepository ots, AnnuaireKeycloak annuaire, EvenementsOt evenements) {
         this.ots = ots;
         this.annuaire = annuaire;
+        this.evenements = evenements;
     }
 
     /** OT urgents d'abord, puis les plus anciens ; un technicien ne voit que les siens. */
@@ -61,15 +65,17 @@ public class OtService {
     public OtDetailDto planifier(Long id, PlanificationRequete requete, Utilisateur utilisateur) {
         OrdreTravail ot = trouver(id, utilisateur);
         exigerTechniciens(requete.technicienIds());
+        Etat avant = Etat.de(ot);
         ot.planifier(requete.technicienIds(), requete.priorite(), utilisateur.id(), Instant.now());
-        return enregistrer(ot);
+        return enregistrer(ot, avant, utilisateur);
     }
 
     @Transactional
     public OtDetailDto avancer(Long id, ChangementStatutRequete requete, Utilisateur utilisateur) {
         OrdreTravail ot = trouver(id, utilisateur);
+        Etat avant = Etat.de(ot);
         ot.avancer(requete.statut(), requete.commentaire(), utilisateur.id(), Instant.now());
-        return enregistrer(ot);
+        return enregistrer(ot, avant, utilisateur);
     }
 
     @Transactional
@@ -85,6 +91,7 @@ public class OtService {
     @Transactional
     public OtDetailDto decider(Long id, ValidationRequete requete, Utilisateur utilisateur) {
         OrdreTravail ot = trouver(id, utilisateur);
+        Etat avant = Etat.de(ot);
         boolean sansCommentaire = requete.commentaire() == null || requete.commentaire().isBlank();
         switch (requete.decision()) {
             case VALIDER -> ot.cloturer(utilisateur.id(), requete.commentaire(), Instant.now());
@@ -95,14 +102,15 @@ public class OtService {
                 ot.renvoyerCompteRendu(requete.commentaire());
             }
         }
-        return enregistrer(ot);
+        return enregistrer(ot, avant, utilisateur);
     }
 
     @Transactional
     public OtDetailDto annuler(Long id, String motif, Utilisateur utilisateur) {
         OrdreTravail ot = trouver(id, utilisateur);
+        Etat avant = Etat.de(ot);
         ot.annuler(motif, utilisateur.id(), Instant.now());
-        return enregistrer(ot);
+        return enregistrer(ot, avant, utilisateur);
     }
 
     private OrdreTravail trouver(Long id, Utilisateur utilisateur) {
@@ -120,7 +128,9 @@ public class OtService {
         });
     }
 
-    private OtDetailDto enregistrer(OrdreTravail ot) {
-        return OtMapper.versDetail(ots.saveAndFlush(ot));
+    private OtDetailDto enregistrer(OrdreTravail ot, Etat avant, Utilisateur utilisateur) {
+        OrdreTravail enregistre = ots.saveAndFlush(ot);
+        evenements.changements(enregistre, avant, utilisateur.id());
+        return OtMapper.versDetail(enregistre);
     }
 }

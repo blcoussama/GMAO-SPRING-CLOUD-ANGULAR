@@ -90,6 +90,11 @@ public class MetierException extends RuntimeException {
                 "Quantité transférable : " + maximum + ", demandée : " + demande + ".");
     }
 
+    public static MetierException seuilsIncoherents() {
+        return new MetierException(HttpStatus.BAD_REQUEST, "SEUILS_INCOHERENTS",
+                "Le seuil max doit être supérieur ou égal au seuil min.");
+    }
+
     public static MetierException motifObligatoire() {
         return new MetierException(HttpStatus.BAD_REQUEST, "MOTIF_OBLIGATOIRE",
                 "Un motif est obligatoire pour sortir plus que la quantité réservée.");

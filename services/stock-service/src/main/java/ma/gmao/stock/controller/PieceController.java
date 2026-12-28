@@ -10,10 +10,12 @@ import ma.gmao.stock.dto.DecisionDormanceRequete;
 import ma.gmao.stock.dto.PieceCreationRequete;
 import ma.gmao.stock.dto.PieceDto;
 import ma.gmao.stock.dto.PieceModificationRequete;
+import ma.gmao.stock.dto.SeuilsRequete;
 import ma.gmao.stock.entity.ClasseAbc;
 import ma.gmao.stock.entity.EtatDormance;
 import ma.gmao.stock.service.DecisionDormanceService;
 import ma.gmao.stock.service.PieceService;
+import ma.gmao.stock.service.SeuilService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -40,10 +42,12 @@ public class PieceController {
 
     private final PieceService pieces;
     private final DecisionDormanceService decisions;
+    private final SeuilService seuils;
 
-    public PieceController(PieceService pieces, DecisionDormanceService decisions) {
+    public PieceController(PieceService pieces, DecisionDormanceService decisions, SeuilService seuils) {
         this.pieces = pieces;
         this.decisions = decisions;
+        this.seuils = seuils;
     }
 
     /** Aussi appelé par Batch et Analytics avec leur compte de service. */
@@ -79,6 +83,12 @@ public class PieceController {
     @PreAuthorize(GESTION)
     public PieceDto modifier(@PathVariable Long id, @Valid @RequestBody PieceModificationRequete requete) {
         return pieces.modifier(id, requete);
+    }
+
+    @PutMapping("/{id}/seuils")
+    @PreAuthorize(GESTION)
+    public PieceDto modifierSeuils(@PathVariable Long id, @Valid @RequestBody SeuilsRequete requete) {
+        return seuils.modifier(id, requete);
     }
 
     @PostMapping("/{id}/decision-dormance")

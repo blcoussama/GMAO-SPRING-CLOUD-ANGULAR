@@ -60,12 +60,19 @@ public class Mouvement {
     /** À créer après la mise à jour du stock de la pièce : la quantité obtenue y est lue. */
     public Mouvement(Piece piece, TypeMouvement type, int variation, Long otId, String motif, String utilisateurId,
                      Instant date) {
+        this(piece, type, variation, otId, null, motif, utilisateurId, date);
+    }
+
+    /** Entrée : commandeId est la commande reçue (Achat Service). */
+    public Mouvement(Piece piece, TypeMouvement type, int variation, Long otId, Long commandeId, String motif,
+                     String utilisateurId, Instant date) {
         this.piece = piece;
         this.type = type;
         this.quantite = Math.abs(variation);
         this.variation = variation;
         this.quantitePhysiqueApres = piece.getStock().getQuantitePhysique();
         this.otId = otId;
+        this.commandeId = commandeId;
         this.motif = motif;
         this.utilisateurId = utilisateurId;
         this.date = date;

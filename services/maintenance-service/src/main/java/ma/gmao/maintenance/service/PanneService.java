@@ -14,6 +14,7 @@ import ma.gmao.maintenance.entity.Panne;
 import ma.gmao.maintenance.entity.StatutOT;
 import ma.gmao.maintenance.exception.MetierException;
 import ma.gmao.maintenance.mapper.OtMapper;
+import ma.gmao.maintenance.messaging.EvenementsOt;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,11 +27,14 @@ public class PanneService {
     private final OrdreTravailRepository ots;
     private final AppelsEquipement equipements;
     private final TransactionTemplate transaction;
+    private final EvenementsOt evenements;
 
-    public PanneService(OrdreTravailRepository ots, AppelsEquipement equipements, TransactionTemplate transaction) {
+    public PanneService(OrdreTravailRepository ots, AppelsEquipement equipements, TransactionTemplate transaction,
+                        EvenementsOt evenements) {
         this.ots = ots;
         this.equipements = equipements;
         this.transaction = transaction;
+        this.evenements = evenements;
     }
 
     /**
@@ -57,6 +61,7 @@ public class PanneService {
         Panne panne = new Panne(requete.equipementId(), requete.description(), requete.gravite(),
                 requete.avecArret(), Instant.now(), utilisateurId);
         OrdreTravail ot = ots.save(new OrdreTravail(panne, priorite));
+        evenements.creation(ot);
         return new SignalementDto(OtMapper.versDto(panne), OtMapper.versResume(ot));
     }
 

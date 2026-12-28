@@ -12,6 +12,16 @@ spring:
           default:
             connect-timeout: 2000
             read-timeout: 2000
+  kafka:
+    # Aucun broker pendant les tests : rien n'est lu, et un envoi échoue tout de suite
+    bootstrap-servers: localhost:1
+    admin:
+      auto-create: false
+    listener:
+      auto-startup: false
+    producer:
+      properties:
+        max.block.ms: 1
   datasource:
     # H2 en mémoire, en mode PostgreSQL : les migrations Flyway y sont exécutées telles quelles
     url: jdbc:h2:mem:maintenance_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1

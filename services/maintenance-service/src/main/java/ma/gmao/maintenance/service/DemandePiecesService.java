@@ -21,6 +21,7 @@ import ma.gmao.maintenance.entity.EtatEnvoi;
 import ma.gmao.maintenance.entity.OrdreTravail;
 import ma.gmao.maintenance.entity.StatutOT;
 import ma.gmao.maintenance.exception.MetierException;
+import ma.gmao.maintenance.messaging.EvenementsOt;
 import ma.gmao.maintenance.repository.BesoinPieceRepository;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.slf4j.Logger;
@@ -46,14 +47,17 @@ public class DemandePiecesService {
     private final AppelsStock stock;
     private final AppelsEquipement equipements;
     private final TransactionTemplate transaction;
+    private final EvenementsOt evenements;
 
     public DemandePiecesService(OrdreTravailRepository ots, BesoinPieceRepository besoins, AppelsStock stock,
-                                AppelsEquipement equipements, TransactionTemplate transaction) {
+                                AppelsEquipement equipements, TransactionTemplate transaction,
+                                EvenementsOt evenements) {
         this.ots = ots;
         this.besoins = besoins;
         this.stock = stock;
         this.equipements = equipements;
         this.transaction = transaction;
+        this.evenements = evenements;
     }
 
     public PiecesProposeesDto proposer(Long otId, Utilisateur utilisateur) {
@@ -106,6 +110,15 @@ public class DemandePiecesService {
         });
     }
 
+    /** Événement du Stock Service ; sans effet si la réponse à la demande a déjà changé l'OT. */
+    public void actualiserReservations(Long otId, boolean complete) {
+        transaction.executeWithoutResult(etat -> ots.findById(otId).ifPresentOrElse(ot -> {
+            EvenementsOt.Etat avant = EvenementsOt.Etat.de(ot);
+            ot.actualiserReservations(complete, Instant.now());
+            evenements.changements(ot, avant, null);
+        }, () -> log.warn("Réservation ignorée : l'OT {} n'existe pas", otId)));
+    }
+
     private DemandePiecesResultatDto envoyer(UUID demandeId, Long otId, int priorite, Map<Long, Integer> quantites) {
         StockClient.Demande demande = new StockClient.Demande(demandeId, otId, priorite, quantites.entrySet().stream()
                 .map(ligne -> new StockClient.LigneDemande(ligne.getKey(), ligne.getValue())).toList());
@@ -118,7 +131,9 @@ public class DemandePiecesService {
         }
         return transaction.execute(etat -> {
             OrdreTravail ot = ot(otId);
+            EvenementsOt.Etat avant = EvenementsOt.Etat.de(ot);
             resultat.ifPresent(recu -> ot.enregistrerReservation(demandeId, recu.complete(), Instant.now()));
+            evenements.changements(ot, avant, null);
             return versDto(demande, resultat, ot.getStatut());
         });
     }

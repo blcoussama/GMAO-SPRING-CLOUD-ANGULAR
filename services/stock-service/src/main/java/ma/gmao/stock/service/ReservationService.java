@@ -17,6 +17,8 @@ import ma.gmao.stock.entity.Reservation;
 import ma.gmao.stock.entity.StatutReservation;
 import ma.gmao.stock.exception.MetierException;
 import ma.gmao.stock.mapper.StockMapper;
+import ma.gmao.stock.messaging.EvenementsStock;
+import ma.gmao.stock.messaging.EvenementsStock.Cause;
 import ma.gmao.stock.repository.FiltresReservation;
 import ma.gmao.stock.repository.PieceRepository;
 import ma.gmao.stock.repository.ReservationRepository;
@@ -37,12 +39,19 @@ public class ReservationService {
     private final ReservationRepository reservations;
     private final PieceRepository pieces;
     private final MouvementService mouvements;
+    private final AttenteService attente;
+    private final AlerteService alertes;
+    private final EvenementsStock evenements;
 
     public ReservationService(ReservationRepository reservations, PieceRepository pieces,
-                              MouvementService mouvements) {
+                              MouvementService mouvements, AttenteService attente, AlerteService alertes,
+                              EvenementsStock evenements) {
         this.reservations = reservations;
         this.pieces = pieces;
         this.mouvements = mouvements;
+        this.attente = attente;
+        this.alertes = alertes;
+        this.evenements = evenements;
     }
 
     /** OT le plus prioritaire d'abord ; à priorité égale, la demande la plus ancienne. */
@@ -65,10 +74,17 @@ public class ReservationService {
     @Transactional
     public ReservationResultatDto reserver(ReservationDemandeRequete demande) {
         List<Reservation> lignes = reservations.findByDemandeIdOrderById(demande.demandeId());
-        if (lignes.isEmpty()) {
+        boolean nouvelle = lignes.isEmpty();
+        if (nouvelle) {
             lignes = creer(demande);
         }
-        boolean complete = !reservations.existsByOtIdAndStatut(demande.otId(), StatutReservation.PARTIELLE);
+        boolean complete = attente.estComplet(demande.otId());
+        if (nouvelle) {
+            evenements.reservation(demande.otId(), demande.demandeId(), Cause.DEMANDE, complete, lignes);
+            // Une pièce manquante bloque l'OT : l'alerte est urgente
+            lignes.forEach(ligne -> alertes.verifier(ligne.getPiece(),
+                    ligne.getQuantiteManquante() > 0 ? ligne.getOtId() : null));
+        }
         return StockMapper.versResultat(demande.demandeId(), demande.otId(), complete, lignes);
     }
 
@@ -90,7 +106,7 @@ public class ReservationService {
     /** Déplace une quantité réservée vers un OT plus prioritaire qui attend la même pièce. */
     @Retryable(includes = OptimisticLockingFailureException.class, maxRetries = 3, delay = 50)
     @Transactional
-    public TransfertResultatDto transferer(Long sourceId, TransfertRequete requete) {
+    public TransfertResultatDto transferer(Long sourceId, TransfertRequete requete, String utilisateurId) {
         Reservation source = trouver(sourceId);
         Reservation cible = trouver(requete.reservationCibleId());
         if (!source.estActive() || !cible.estActive()) {
@@ -108,6 +124,11 @@ public class ReservationService {
         }
         source.reduire(requete.quantite());
         cible.reserver(requete.quantite());
+        evenements.transfert(source, cible, requete.quantite(), utilisateurId);
+        attente.publier(source, Cause.TRANSFERT);
+        if (attente.estComplet(cible.getOtId())) {
+            attente.publier(cible, Cause.TRANSFERT);
+        }
         return new TransfertResultatDto(StockMapper.versDto(source), StockMapper.versDto(cible));
     }
 
@@ -137,6 +158,26 @@ public class ReservationService {
         mouvements.sortirPourOt(reservation.getPiece(), requete.quantite(), reservation.getOtId(), motif,
                 utilisateurId);
         return StockMapper.versDto(reservation);
+    }
+
+    /** OT clôturé ou annulé : ses pièces non sorties servent d'abord les OT qui les attendent. */
+    @Transactional
+    public void liberer(Long otId) {
+        for (Reservation reservation : actives(otId)) {
+            reservation.liberer();
+            attente.servir(reservation.getPiece());
+        }
+    }
+
+    /** La priorité de l'OT est gardée sur ses réservations : elle fixe l'ordre de service. */
+    @Transactional
+    public void changerPriorite(Long otId, int priorite) {
+        actives(otId).forEach(reservation -> reservation.changerPriorite(priorite));
+    }
+
+    private List<Reservation> actives(Long otId) {
+        return reservations.findByOtIdAndStatutInOrderByPieceId(otId,
+                List.of(StatutReservation.PARTIELLE, StatutReservation.COMPLETE));
     }
 
     private Reservation trouver(Long id) {

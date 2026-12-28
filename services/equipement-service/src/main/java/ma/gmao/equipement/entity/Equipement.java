@@ -10,11 +10,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/** Équipement de production, rattaché à un atelier. */
+/**
+ * Équipement de production, rattaché à un atelier. Seules les colonnes modifiées sont mises à jour : une
+ * modification de la fiche n'écrase pas l'état changé au même moment par un événement.
+ */
 @Entity
+@DynamicUpdate
 public class Equipement {
 
     @Id
@@ -63,6 +68,13 @@ public class Equipement {
 
     public void archiver() {
         this.statut = StatutEquipement.ARCHIVE;
+    }
+
+    /** État déduit des OT ; un équipement archivé le reste. */
+    public void signalerPanne(boolean enPanne) {
+        if (!estArchive()) {
+            this.statut = enPanne ? StatutEquipement.EN_PANNE : StatutEquipement.EN_SERVICE;
+        }
     }
 
     public boolean estArchive() {

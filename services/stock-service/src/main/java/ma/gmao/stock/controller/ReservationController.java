@@ -49,8 +49,9 @@ public class ReservationController {
 
     @PostMapping("/{id}/transfert")
     @PreAuthorize(GESTION)
-    public TransfertResultatDto transferer(@PathVariable Long id, @Valid @RequestBody TransfertRequete requete) {
-        return service.transferer(id, requete);
+    public TransfertResultatDto transferer(@PathVariable Long id, @Valid @RequestBody TransfertRequete requete,
+                                           @AuthenticationPrincipal Jwt jeton) {
+        return service.transferer(id, requete, jeton.getSubject());
     }
 
     @PostMapping("/{id}/sorties")

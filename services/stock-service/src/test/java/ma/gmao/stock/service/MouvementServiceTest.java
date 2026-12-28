@@ -17,6 +17,7 @@ import ma.gmao.stock.dto.MouvementRequete;
 import ma.gmao.stock.entity.Piece;
 import ma.gmao.stock.entity.TypeMouvement;
 import ma.gmao.stock.exception.MetierException;
+import ma.gmao.stock.messaging.EvenementsStock;
 import ma.gmao.stock.repository.MouvementRepository;
 import ma.gmao.stock.repository.PieceRepository;
 import ma.gmao.stock.repository.ReservationRepository;
@@ -42,6 +43,12 @@ class MouvementServiceTest {
     private MouvementRepository mouvements;
     @Mock
     private ReservationRepository reservations;
+    @Mock
+    private AttenteService attente;
+    @Mock
+    private AlerteService alertes;
+    @Mock
+    private EvenementsStock evenements;
     @InjectMocks
     private MouvementService service;
 

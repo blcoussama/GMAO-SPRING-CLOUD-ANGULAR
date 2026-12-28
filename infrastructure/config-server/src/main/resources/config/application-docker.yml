@@ -4,6 +4,7 @@ gmao:
     eureka: eureka-server
     postgres: postgres
     keycloak: keycloak
+    kafka: kafka
 
 eureka:
   instance:
