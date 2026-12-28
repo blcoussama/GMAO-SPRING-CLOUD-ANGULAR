@@ -51,3 +51,5 @@ gmao:
   simulateur-fournisseur:
     actif: true
     delai: PT0S
+  controle-retards:
+    cron: "-"

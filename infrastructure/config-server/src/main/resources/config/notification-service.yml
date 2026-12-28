@@ -6,3 +6,58 @@ spring:
     url: jdbc:postgresql://${gmao.hosts.postgres}:5432/notification_db
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  jpa:
+    # Les tables viennent des migrations Flyway (db/migration) ; Hibernate vérifie seulement la correspondance
+    hibernate:
+      ddl-auto: validate
+    # Pas de requête SQL hors de la couche service
+    open-in-view: false
+  data:
+    web:
+      pageable:
+        # Valeurs du contrat d'API : 20 éléments par page, 100 au plus
+        default-page-size: 20
+        max-page-size: 100
+        # Réponse { content, page: { size, number, totalElements, totalPages } }
+        serialization-mode: via-dto
+  security:
+    oauth2:
+      client:
+        # Compte de service : annuaire Keycloak
+        registration:
+          gmao-notification:
+            provider: keycloak
+            client-id: gmao-notification
+            client-secret: ${GMAO_NOTIFICATION_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: http://${gmao.hosts.keycloak}:8180/realms/gmao/protocol/openid-connect/token
+  mail:
+    # Par défaut, serveur de test (Mailpit) : aucun e-mail ne sort. Pour Gmail, renseigner les variables MAIL_*
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${MAIL_AUTH:false}
+      mail.smtp.starttls.enable: ${MAIL_STARTTLS:false}
+      # En millisecondes
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+
+gmao:
+  keycloak:
+    admin-url: http://${gmao.hosts.keycloak}:8180/admin/realms/gmao
+  websocket:
+    # Seule origine autorisée : l'interface Angular
+    origine: http://localhost:4200
+  email:
+    expediteur: ${MAIL_FROM:gmao@localhost}
+
+management:
+  health:
+    mail:
+      # Un serveur d'e-mails arrêté ne rend pas le service indisponible
+      enabled: false

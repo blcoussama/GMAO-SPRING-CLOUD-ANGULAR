@@ -1,6 +1,7 @@
 package ma.gmao.maintenance.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -9,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import ma.gmao.maintenance.client.AnnuaireKeycloak;
+import ma.gmao.maintenance.client.BatchClient;
 import ma.gmao.maintenance.dto.ChangementStatutRequete;
 import ma.gmao.maintenance.dto.CompteRenduRequete;
 import ma.gmao.maintenance.dto.PlanificationRequete;
@@ -26,6 +28,7 @@ import ma.gmao.maintenance.messaging.EvenementsOt.OtStatutModifie;
 import ma.gmao.maintenance.messaging.PublicationEvenements.Fait;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import ma.gmao.maintenance.service.OtService;
+import ma.gmao.maintenance.service.RappelAttenteService;
 import ma.gmao.maintenance.service.Utilisateur;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,8 +55,12 @@ class EvenementsOtTest {
     private ReservationConsommateur reservations;
     @Autowired
     private ApplicationEvents evenements;
+    @Autowired
+    private RappelAttenteService rappels;
     @MockitoBean
     private AnnuaireKeycloak annuaire;
+    @MockitoBean
+    private BatchClient batch;
 
     private OrdreTravail ot;
 
@@ -119,6 +126,43 @@ class EvenementsOtTest {
         assertThat(ot.isPiecesManquantes()).isFalse();
         assertThat(contenus()).hasSize(publies);
         avancer(StatutOT.EN_REPARATION);
+    }
+
+    @Test
+    void techniciensEtResponsable_sontPrevenusAuBonMoment() {
+        jusquAuDiagnostic();
+        assertThat(notifications()).containsExactly("technicien.ot-affecte");
+        reservations.recevoir(message("ReservationComplete"));
+        avancer(StatutOT.EN_REPARATION);
+        service.saisirCompteRendu(ot.getId(), new CompteRenduRequete("Joint usé", "Remplacé"), SAMIRA);
+        avancer(StatutOT.TERMINE);
+        service.decider(ot.getId(), new ValidationRequete(ValidationRequete.Decision.RENVOYER, "À préciser"), SAMIRA);
+        assertThat(notifications()).containsExactly("technicien.ot-affecte", "technicien.pieces-pretes",
+                "maintenance.ot-a-valider", "technicien.compte-rendu-renvoye");
+        assertThat(evenements.stream(Notifications.Envoi.class).toList().getLast().message().destinataireIds())
+                .containsExactly("ahmed");
+    }
+
+    @Test
+    void attenteTropLongue_estSignaleeUneSeuleFois_avecLeDelaiDuBatchOu24Heures() {
+        jusquAuDiagnostic();
+        reservations.recevoir(message("ReservationPartielle"));
+        ots.saveAndFlush(ot);
+        when(batch.parametres("maintenance.delai-rappel-attente-heures"))
+                .thenThrow(new IllegalStateException("service arrêté"));
+        rappels.rappeler();
+        assertThat(notifications()).doesNotContain("maintenance.ot-attente-piece-prolongee");
+
+        doReturn(List.of(new BatchClient.Parametre("maintenance.delai-rappel-attente-heures", "0")))
+                .when(batch).parametres("maintenance.delai-rappel-attente-heures");
+        rappels.rappeler();
+        rappels.rappeler();
+        assertThat(notifications()).filteredOn("maintenance.ot-attente-piece-prolongee"::equals).hasSize(1);
+        assertThat(evenements.stream(Notifications.Envoi.class).toList().getLast().message().urgente()).isTrue();
+    }
+
+    private List<String> notifications() {
+        return evenements.stream(Notifications.Envoi.class).map(Notifications.Envoi::cle).toList();
     }
 
     private void jusquAuDiagnostic() {

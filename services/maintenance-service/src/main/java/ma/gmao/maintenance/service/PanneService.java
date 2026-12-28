@@ -15,6 +15,8 @@ import ma.gmao.maintenance.entity.StatutOT;
 import ma.gmao.maintenance.exception.MetierException;
 import ma.gmao.maintenance.mapper.OtMapper;
 import ma.gmao.maintenance.messaging.EvenementsOt;
+import ma.gmao.maintenance.messaging.Notifications;
+import ma.gmao.maintenance.messaging.Notifications.Destinataire;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,13 +30,15 @@ public class PanneService {
     private final AppelsEquipement equipements;
     private final TransactionTemplate transaction;
     private final EvenementsOt evenements;
+    private final Notifications notifications;
 
     public PanneService(OrdreTravailRepository ots, AppelsEquipement equipements, TransactionTemplate transaction,
-                        EvenementsOt evenements) {
+                        EvenementsOt evenements, Notifications notifications) {
         this.ots = ots;
         this.equipements = equipements;
         this.transaction = transaction;
         this.evenements = evenements;
+        this.notifications = notifications;
     }
 
     /**
@@ -48,7 +52,11 @@ public class PanneService {
         }
         int priorite = equipement.map(lu -> Priorites.calculer(lu.criticite(), requete.gravite()))
                 .orElse(Priorites.PAR_DEFAUT);
-        return transaction.execute(etat -> creer(requete, confirmer, priorite, utilisateurId));
+        return transaction.execute(etat -> {
+            SignalementDto signalement = creer(requete, confirmer, priorite, utilisateurId);
+            prevenirResponsable(signalement, equipement);
+            return signalement;
+        });
     }
 
     private SignalementDto creer(PanneRequete requete, boolean confirmer, int priorite, String utilisateurId) {
@@ -63,6 +71,15 @@ public class PanneService {
         OrdreTravail ot = ots.save(new OrdreTravail(panne, priorite));
         evenements.creation(ot);
         return new SignalementDto(OtMapper.versDto(panne), OtMapper.versResume(ot));
+    }
+
+    /** Aussi par e-mail si l'équipement est critique. */
+    private void prevenirResponsable(SignalementDto signalement, Optional<Equipement> equipement) {
+        String libelle = equipement.map(lu -> lu.code() + " (criticité " + lu.criticite() + ")")
+                .orElse("n° " + signalement.panne().equipementId());
+        notifications.prevenir(Destinataire.MAINTENANCE, "PANNE_SIGNALEE", "Panne signalée sur l'équipement "
+                        + libelle + " : " + signalement.ot().numero() + " créé.",
+                equipement.filter(lu -> lu.criticite() == 1).isPresent());
     }
 
     /** De la plus récente à la plus ancienne. */

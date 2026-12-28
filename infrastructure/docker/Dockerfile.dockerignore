@@ -1,0 +1,11 @@
+# Seuls les fichiers utiles à la compilation Java entrent dans l'image de construction (jamais un .env)
+*
+!pom.xml
+!mvnw
+!.mvn
+!services
+!infrastructure
+**/target
+**/*.md
+**/.env*
+infrastructure/docker

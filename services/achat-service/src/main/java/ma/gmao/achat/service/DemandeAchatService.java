@@ -13,6 +13,8 @@ import ma.gmao.achat.exception.MetierException;
 import ma.gmao.achat.mapper.AchatMapper;
 import ma.gmao.achat.messaging.AlerteConsommateur.Alerte;
 import ma.gmao.achat.messaging.EvenementsAchat;
+import ma.gmao.achat.messaging.Notifications;
+import ma.gmao.achat.messaging.Notifications.Destinataire;
 import ma.gmao.achat.repository.CommandeRepository;
 import ma.gmao.achat.repository.DemandeAchatRepository;
 import ma.gmao.achat.repository.Filtres;
@@ -32,13 +34,16 @@ public class DemandeAchatService {
     private final CommandeRepository commandes;
     private final FournisseurRepository fournisseurs;
     private final EvenementsAchat evenements;
+    private final Notifications notifications;
 
     public DemandeAchatService(DemandeAchatRepository demandes, CommandeRepository commandes,
-                               FournisseurRepository fournisseurs, EvenementsAchat evenements) {
+                               FournisseurRepository fournisseurs, EvenementsAchat evenements,
+                               Notifications notifications) {
         this.demandes = demandes;
         this.commandes = commandes;
         this.fournisseurs = fournisseurs;
         this.evenements = evenements;
+        this.notifications = notifications;
     }
 
     /** Urgentes d'abord, puis les plus anciennes. */
@@ -67,7 +72,7 @@ public class DemandeAchatService {
         DemandeAchat demande = demandes.saveAndFlush(DemandeAchat.manuelle(requete.pieceId(),
                 requete.fournisseurId(), requete.quantite(), requete.prixUnitaire(), requete.delaiApproJours(),
                 auteurId, Instant.now()));
-        evenements.ouverture(demande);
+        annoncer(demande);
         return AchatMapper.versDto(demande);
     }
 
@@ -85,7 +90,7 @@ public class DemandeAchatService {
         if (ouverte.isPresent()) {
             completer(ouverte.get(), aAcheter, alerte.otId());
         } else if (aAcheter > 0) {
-            evenements.ouverture(demandes.saveAndFlush(DemandeAchat.depuisAlerte(alerte.pieceId(),
+            annoncer(demandes.saveAndFlush(DemandeAchat.depuisAlerte(alerte.pieceId(),
                     alerte.fournisseurId(), aAcheter, alerte.prixUnitaire(), alerte.delaiApproJours(),
                     alerte.otId(), Instant.now())));
         }
@@ -97,6 +102,20 @@ public class DemandeAchatService {
         if (supplement > 0 || devientUrgente) {
             evenements.modification(demande, ancienneQuantite);
         }
+        if (devientUrgente) {
+            prevenir(demande);
+        }
+    }
+
+    private void annoncer(DemandeAchat demande) {
+        evenements.ouverture(demande);
+        prevenir(demande);
+    }
+
+    private void prevenir(DemandeAchat demande) {
+        notifications.prevenir(Destinataire.MAGASIN, "DEMANDE_ACHAT_CREEE", demande.isUrgente()
+                ? "Demande d'achat urgente n° " + demande.getId() + " : un ordre de travail attend cette pièce."
+                : "Nouvelle demande d'achat n° " + demande.getId() + " à valider.", demande.isUrgente());
     }
 
     @Transactional

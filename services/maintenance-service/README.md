@@ -56,6 +56,10 @@ OpenFeign, délai de 2 s, 3 essais, puis disjoncteur Resilience4j. Le jeton de l
 
 Un événement est publié après la validation de la transaction, et traité une seule fois (`evenement_traite`). Après 3 essais, un message en erreur part dans `<topic>.DLT`.
 
+## Notifications
+
+Demandes envoyées au Notification Service par RabbitMQ : panne signalée, OT affecté, pièces prêtes, réservation transférée ou réduite, OT à valider, compte rendu renvoyé. Toutes les heures, le responsable est prévenu des OT qui attendent une pièce depuis plus de 24 h (délai lu dans les paramètres du Batch Service), une seule fois par attente.
+
 ## Tests
 
 ```bash

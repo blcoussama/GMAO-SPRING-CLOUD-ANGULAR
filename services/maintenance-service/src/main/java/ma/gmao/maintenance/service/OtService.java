@@ -22,6 +22,8 @@ import ma.gmao.maintenance.exception.MetierException;
 import ma.gmao.maintenance.mapper.OtMapper;
 import ma.gmao.maintenance.messaging.EvenementsOt;
 import ma.gmao.maintenance.messaging.EvenementsOt.Etat;
+import ma.gmao.maintenance.messaging.Notifications;
+import ma.gmao.maintenance.messaging.Notifications.Destinataire;
 import ma.gmao.maintenance.repository.FiltresOt;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.springframework.data.domain.Page;
@@ -38,11 +40,14 @@ public class OtService {
     private final OrdreTravailRepository ots;
     private final AnnuaireKeycloak annuaire;
     private final EvenementsOt evenements;
+    private final Notifications notifications;
 
-    public OtService(OrdreTravailRepository ots, AnnuaireKeycloak annuaire, EvenementsOt evenements) {
+    public OtService(OrdreTravailRepository ots, AnnuaireKeycloak annuaire, EvenementsOt evenements,
+                     Notifications notifications) {
         this.ots = ots;
         this.annuaire = annuaire;
         this.evenements = evenements;
+        this.notifications = notifications;
     }
 
     /** OT urgents d'abord, puis les plus anciens ; un technicien ne voit que les siens. */
@@ -67,6 +72,9 @@ public class OtService {
         exigerTechniciens(requete.technicienIds());
         Etat avant = Etat.de(ot);
         ot.planifier(requete.technicienIds(), requete.priorite(), utilisateur.id(), Instant.now());
+        List<String> nouveaux = requete.technicienIds().stream()
+                .filter(technicien -> !avant.technicienIds().contains(technicien)).toList();
+        notifications.prevenirTechniciens(nouveaux, "OT_AFFECTE", ot.getNumero() + " vous est affecté.");
         return enregistrer(ot, avant, utilisateur);
     }
 
@@ -75,6 +83,9 @@ public class OtService {
         OrdreTravail ot = trouver(id, utilisateur);
         Etat avant = Etat.de(ot);
         ot.avancer(requete.statut(), requete.commentaire(), utilisateur.id(), Instant.now());
+        if (ot.getStatut() == StatutOT.TERMINE) {
+            demanderValidation(ot);
+        }
         return enregistrer(ot, avant, utilisateur);
     }
 
@@ -84,7 +95,16 @@ public class OtService {
         CompteRendu compteRendu = ot.saisirCompteRendu(requete.cause(), requete.actions(), utilisateur.id(),
                 Instant.now());
         ots.saveAndFlush(ot);
+        if (ot.getStatut() == StatutOT.TERMINE) {
+            // Compte rendu corrigé après un renvoi : il attend de nouveau une validation
+            demanderValidation(ot);
+        }
         return OtMapper.versDto(compteRendu);
+    }
+
+    private void demanderValidation(OrdreTravail ot) {
+        notifications.prevenir(Destinataire.MAINTENANCE, "OT_A_VALIDER",
+                ot.getNumero() + " est terminé : son compte rendu attend votre validation.", false);
     }
 
     /** Valide le compte rendu et clôture l'OT, ou le renvoie au technicien avec un commentaire. */
@@ -100,6 +120,8 @@ public class OtService {
                     throw MetierException.commentaireObligatoire();
                 }
                 ot.renvoyerCompteRendu(requete.commentaire());
+                notifications.prevenirTechniciens(avant.technicienIds(), "COMPTE_RENDU_RENVOYE",
+                        ot.getNumero() + " : compte rendu à corriger. " + requete.commentaire());
             }
         }
         return enregistrer(ot, avant, utilisateur);

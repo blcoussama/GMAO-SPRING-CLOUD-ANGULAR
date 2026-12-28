@@ -48,6 +48,9 @@ public class Commande {
 
     private Instant dateAnnulation;
 
+    /** Le magasinier a été prévenu du retard. */
+    private boolean retardSignale;
+
     @OneToMany(mappedBy = "commande", cascade = CascadeType.ALL)
     @OrderBy("id")
     @BatchSize(size = 50)
@@ -126,6 +129,13 @@ public class Commande {
     public boolean estEnRetard(LocalDate aujourdHui) {
         return dateLivraisonPrevue != null && dateLivraisonPrevue.isBefore(aujourdHui)
                 && statut != StatutCommande.RECUE && statut != StatutCommande.ANNULEE;
+    }
+
+    /** Renvoie faux si le retard était déjà signalé. */
+    public boolean signalerRetard() {
+        boolean nouveau = !retardSignale;
+        this.retardSignale = true;
+        return nouveau;
     }
 
     /** Numéro affiché, par exemple CMD-0042. */

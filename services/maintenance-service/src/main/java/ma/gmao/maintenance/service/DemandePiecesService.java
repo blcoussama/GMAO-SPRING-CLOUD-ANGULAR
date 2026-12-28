@@ -22,6 +22,7 @@ import ma.gmao.maintenance.entity.OrdreTravail;
 import ma.gmao.maintenance.entity.StatutOT;
 import ma.gmao.maintenance.exception.MetierException;
 import ma.gmao.maintenance.messaging.EvenementsOt;
+import ma.gmao.maintenance.messaging.Notifications;
 import ma.gmao.maintenance.repository.BesoinPieceRepository;
 import ma.gmao.maintenance.repository.OrdreTravailRepository;
 import org.slf4j.Logger;
@@ -48,16 +49,18 @@ public class DemandePiecesService {
     private final AppelsEquipement equipements;
     private final TransactionTemplate transaction;
     private final EvenementsOt evenements;
+    private final Notifications notifications;
 
     public DemandePiecesService(OrdreTravailRepository ots, BesoinPieceRepository besoins, AppelsStock stock,
                                 AppelsEquipement equipements, TransactionTemplate transaction,
-                                EvenementsOt evenements) {
+                                EvenementsOt evenements, Notifications notifications) {
         this.ots = ots;
         this.besoins = besoins;
         this.stock = stock;
         this.equipements = equipements;
         this.transaction = transaction;
         this.evenements = evenements;
+        this.notifications = notifications;
     }
 
     public PiecesProposeesDto proposer(Long otId, Utilisateur utilisateur) {
@@ -117,6 +120,13 @@ public class DemandePiecesService {
             ot.actualiserReservations(complete, Instant.now());
             evenements.changements(ot, avant, null);
         }, () -> log.warn("Réservation ignorée : l'OT {} n'existe pas", otId)));
+    }
+
+    /** Le texte suit le numéro de l'OT. */
+    public void prevenirTechniciens(Long otId, String type, String texte) {
+        transaction.executeWithoutResult(etat -> ots.findById(otId).ifPresent(ot ->
+                notifications.prevenirTechniciens(EvenementsOt.Etat.de(ot).technicienIds(), type,
+                        ot.getNumero() + " : " + texte)));
     }
 
     private DemandePiecesResultatDto envoyer(UUID demandeId, Long otId, int priorite, Map<Long, Integer> quantites) {

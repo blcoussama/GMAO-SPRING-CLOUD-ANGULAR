@@ -44,6 +44,8 @@ Appelées via la Gateway (`http://localhost:8080`), avec un jeton Keycloak. Cont
 | RabbitMQ `commandes-fournisseurs` | Envoyé | Commande, une fois enregistrée |
 | RabbitMQ `commandes-confirmations` | Lu | Date de livraison confirmée |
 
+Le magasinier est prévenu de chaque nouvelle demande d'achat et, chaque jour à 07:00, des commandes en retard (exchange RabbitMQ `notifications`).
+
 Le fournisseur est simulé dans ce service : il confirme chaque commande après quelques secondes (`gmao.simulateur-fournisseur.actif` et `.delai`), avec une livraison dans le plus long des délais des pièces commandées.
 
 Chaque message est traité une seule fois (`evenement_traite`). Après 3 essais, un message en erreur part dans `<topic>.DLT` (Kafka) ou `<file>.dlq` (RabbitMQ).

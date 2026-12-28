@@ -3,6 +3,7 @@ package ma.gmao.achat.service;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +21,8 @@ import ma.gmao.achat.exception.MetierException;
 import ma.gmao.achat.mapper.AchatMapper;
 import ma.gmao.achat.messaging.EchangesFournisseur;
 import ma.gmao.achat.messaging.EvenementsAchat;
+import ma.gmao.achat.messaging.Notifications;
+import ma.gmao.achat.messaging.Notifications.Destinataire;
 import ma.gmao.achat.repository.CommandeRepository;
 import ma.gmao.achat.repository.DemandeAchatRepository;
 import ma.gmao.achat.repository.Filtres;
@@ -29,6 +32,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,17 +45,21 @@ public class CommandeService {
     /** Une date de livraison est un jour au Maroc. */
     private static final ZoneId FUSEAU = ZoneId.of("Africa/Casablanca");
 
+    private static final DateTimeFormatter JOUR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
     private final CommandeRepository commandes;
     private final DemandeAchatRepository demandes;
     private final EvenementsAchat evenements;
     private final EchangesFournisseur fournisseur;
+    private final Notifications notifications;
 
     public CommandeService(CommandeRepository commandes, DemandeAchatRepository demandes, EvenementsAchat evenements,
-                           EchangesFournisseur fournisseur) {
+                           EchangesFournisseur fournisseur, Notifications notifications) {
         this.commandes = commandes;
         this.demandes = demandes;
         this.evenements = evenements;
         this.fournisseur = fournisseur;
+        this.notifications = notifications;
     }
 
     /** De la plus récente à la plus ancienne. */
@@ -119,6 +127,17 @@ public class CommandeService {
         commandes.saveAndFlush(commande);
         evenements.annulation(commande, utilisateurId);
         return versDto(commande);
+    }
+
+    /** Commandes non entièrement reçues à la date prévue : un seul message par commande. */
+    @Scheduled(cron = "${gmao.controle-retards.cron}", zone = "Africa/Casablanca")
+    @Transactional
+    public void signalerRetards() {
+        commandes.findAll(Filtres.commandes(List.of(), null, true, aujourdHui())).stream()
+                .filter(Commande::signalerRetard)
+                .forEach(commande -> notifications.prevenir(Destinataire.MAGASIN, "COMMANDE_EN_RETARD",
+                        commande.getNumero() + " n'est pas entièrement reçue : livraison prévue le "
+                                + commande.getDateLivraisonPrevue().format(JOUR) + ".", true));
     }
 
     private Commande trouver(Long id) {

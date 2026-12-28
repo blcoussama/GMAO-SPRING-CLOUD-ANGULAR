@@ -29,8 +29,10 @@ import ma.gmao.achat.messaging.EvenementsAchat.DemandeAchatModifiee;
 import ma.gmao.achat.messaging.EvenementsAchat.DemandeAchatOuverte;
 import ma.gmao.achat.messaging.EvenementsAchat.DemandeAchatRejetee;
 import ma.gmao.achat.messaging.EvenementsAchat.ReceptionEnregistree;
+import ma.gmao.achat.messaging.Notifications;
 import ma.gmao.achat.messaging.PublicationEvenements.Fait;
 import ma.gmao.achat.repository.FournisseurRepository;
+import ma.gmao.achat.service.CommandeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -64,6 +66,8 @@ class AchatApiTest {
     private AlerteConsommateur alertes;
     @Autowired
     private EchangesFournisseur echanges;
+    @Autowired
+    private CommandeService commandes;
     @Autowired
     private ApplicationEvents evenements;
 
@@ -225,6 +229,21 @@ class AchatApiTest {
         };
         erreur(mvc.perform(post(chemin).with(role("RESP_MAINTENANCE"))
                 .contentType(MediaType.APPLICATION_JSON).content(corps)), 403, "ACCES_REFUSE");
+    }
+
+    @Test
+    void magasinier_estPrevenuDesDemandesEtUneSeuleFoisDUnRetard() throws Exception {
+        alerter(JOINT, 5, 0, null);
+        alerter(JOINT, 1, 5, 153L);
+        assertThat(evenements.stream(Notifications.Envoi.class)
+                .map(envoi -> envoi.cle() + " " + envoi.message().urgente()))
+                .containsExactly("magasin.demande-achat-creee false", "magasin.demande-achat-creee true");
+
+        confirmer(commander(validee(ROULEMENT, 4)), LocalDate.now().minusDays(2));
+        commandes.signalerRetards();
+        commandes.signalerRetards();
+        assertThat(evenements.stream(Notifications.Envoi.class).map(Notifications.Envoi::cle)
+                .filter("magasin.commande-en-retard"::equals)).hasSize(1);
     }
 
     private void alerter(long pieceId, int proposee, int enCommande, Long otId) {
