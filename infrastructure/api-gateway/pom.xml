@@ -15,6 +15,10 @@
     <name>API Gateway</name>
     <description>Point d'entrée unique de l'interface : routage vers les services et vérification des jetons</description>
 
+    <properties>
+        <swagger-ui.version>5.36.0</swagger-ui.version>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
@@ -35,6 +39,17 @@
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
 
+        <!-- Documentation des API : Swagger UI, dont les fichiers sont servis sans numéro de version dans l'adresse -->
+        <dependency>
+            <groupId>org.webjars</groupId>
+            <artifactId>swagger-ui</artifactId>
+            <version>${swagger-ui.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.webjars</groupId>
+            <artifactId>webjars-locator-lite</artifactId>
+        </dependency>
+
         <!-- Tests : WebTestClient, jetons simulés (mockJwt) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -50,6 +65,29 @@
 
     <build>
         <plugins>
+            <!-- Les contrats versionnés sont embarqués tels quels : la documentation ne peut pas s'en écarter -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>contrats-api</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/static/contrats</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/../../docs/contrats/openapi</directory>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

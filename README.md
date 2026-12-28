@@ -44,7 +44,7 @@ infrastructure/
   config-server/          Configuration centralisée            (port 8888)
   eureka-server/          Annuaire des services                (port 8761)
   api-gateway/            Point d'entrée unique                (port 8080)
-  docker/                 Infrastructure locale (Docker Compose)
+  docker/                 Application complète, données de démonstration, recette (Docker Compose)
 services/
   equipement-service/     Équipements, criticité, nomenclature (port 8081)
   maintenance-service/    Pannes et ordres de travail          (port 8082)
@@ -58,23 +58,55 @@ docs/
   contrats/               Contrats d'API (OpenAPI) et d'événements (JSON Schema)
 ```
 
-## Infrastructure locale
+## Démarrage rapide
 
-PostgreSQL, Kafka, RabbitMQ et Keycloak tournent dans des conteneurs Docker ; les services, lancés depuis l'IDE, s'y connectent.
+**Prérequis** : Docker avec Docker Compose v2, environ 8 Go de mémoire libre, et les ports 4200, 5432, 8080 à 8087, 8180, 8761 et 8888 libres. Ni Java ni Node.js ne sont nécessaires.
 
-**Prérequis** : Docker avec Docker Compose v2. Le port 5432 doit être libre (arrêter un PostgreSQL local s'il y en a un).
-
-Première fois : créer le fichier des variables, puis y remplacer chaque `changer-moi` (mots de passe, secrets des clients Keycloak) et les adresses e-mail de démonstration (ce fichier `.env` n'est jamais versionné) :
+Première fois : créer le fichier des variables, puis y remplacer chaque `changer-moi` (ce fichier `.env` n'est jamais versionné) :
 
 ```bash
 cd infrastructure/docker
 cp .env.example .env
 ```
 
-Démarrer et arrêter, depuis `infrastructure/docker` :
+Démarrer toute l'application, puis charger une année d'activité fictive :
 
 ```bash
-docker compose up -d     # démarre les conteneurs en arrière-plan
+docker compose up -d --build --wait     # la première construction dure plusieurs minutes
+docker compose run --rm donnees-demo    # une seule fois ; sans effet si les données sont déjà là
+```
+
+| Adresse | Contenu |
+| --- | --- |
+| http://localhost:4200 | **L'application** : comptes `technicien`, `responsable`, `magasinier` et `admin` (mots de passe dans `.env`) |
+| http://localhost:8080/swagger-ui.html | Documentation des API |
+| http://localhost:8025 | E-mails envoyés par l'application (boîte de test) |
+| http://localhost:8761 | Services en marche (Eureka) |
+| http://localhost:8090 | Événements Kafka |
+
+### Jeu de démonstration
+
+50 équipements, près de 200 pièces, 8 fournisseurs et environ un an de pannes, de sorties, de ruptures et de commandes, avec les mêmes identifiants dans toutes les bases. Les dates sont calculées par rapport au jour du chargement. La pompe critique `P-102` est prête pour le scénario : il ne reste qu'un roulement `ROUL-6205` en stock, et elle en porte deux.
+
+L'ordre conseillé : signaler une panne sur `P-102` et la traiter jusqu'à la clôture, **puis** lancer le calcul mensuel avec le compte `admin`. Il classe les pièces, relève les seuils du roulement et repère les pièces dormantes.
+
+### Vérifier l'installation
+
+Deux scénarios automatiques jouent l'application de bout en bout, avec un compte par rôle. Ils créent leurs propres données, préfixées `RECETTE`.
+
+```bash
+docker compose run --rm recette    # de la panne à la clôture, achats, notifications, calcul mensuel, droits
+recette/stock-arrete.sh            # arrête le Stock Service : le reste continue, puis les demandes repartent
+```
+
+## Développer un service
+
+Pour travailler sur un service depuis l'IDE, seule l'infrastructure tourne dans Docker : PostgreSQL, Kafka, RabbitMQ et Keycloak.
+
+Depuis `infrastructure/docker`, avec le fichier `.env` créé ci-dessus :
+
+```bash
+docker compose up -d postgres kafka kafka-ui rabbitmq keycloak mailpit
 docker compose ps        # chaque conteneur doit passer à « healthy » (environ une minute)
 docker compose down      # arrête les conteneurs ; les données sont conservées
 docker compose down -v   # arrête et efface aussi les données (bases, topics, files)
@@ -135,7 +167,7 @@ Le jeton d'accès dure 5 minutes. Son émetteur (`iss`) est toujours `http://loc
 
 **Jeton de test d'un utilisateur** : dans une fenêtre de navigation privée, ouvrir les outils de développement (F12, onglet *Réseau*), se connecter avec un compte de démonstration sur http://localhost:8180/realms/gmao/account, puis copier la valeur `access_token` dans la réponse de la requête `token`. L'écran *Evaluate* de la console d'administration (*Clients* → `gmao-front` → *Client scopes*) montre seulement le contenu d'un jeton, pas le jeton lui-même.
 
-## Démarrage
+### Lancer les services sans Docker
 
 **Prérequis** : Java 21. Maven n'est pas nécessaire : le Maven Wrapper (`./mvnw`) télécharge la bonne version.
 

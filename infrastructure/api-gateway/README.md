@@ -24,13 +24,17 @@ Le chemin est transmis tel quel au service, trouvé dans Eureka (`lb://<service>
 | `/api/analytics/**` | `analytics-service` |
 | `/api/notifications/**` ; WebSocket `/ws/notifications` | `notification-service` |
 
-Les chemins `/internal/**`, appelés directement d'un service à l'autre, ne sont jamais routés. Si le service visé n'est pas démarré, la Gateway répond 503.
+Les chemins `/internal/**`, appelés directement d'un service à l'autre, ne sont jamais routés. Si le service visé est arrêté ou injoignable, la Gateway répond 503.
+
+## Documentation des API
+
+**http://localhost:8080/swagger-ui.html** : Swagger UI, un contrat par service (choix en haut à droite). Les contrats affichés sont ceux de [`docs/contrats/openapi`](../../docs/contrats/openapi), embarqués à la compilation. Pour essayer un appel : bouton *Authorize*, puis coller un jeton (voir plus bas). Les chemins `/internal/**` y sont décrits mais ne passent pas par la Gateway.
 
 ## Sécurité
 
 - Chaque requête doit porter un jeton Keycloak du realm `gmao` : `Authorization: Bearer <jeton>`. Sans jeton, ou avec un jeton invalide ou expiré : **401**.
 - La Gateway vérifie la signature (clés publiques de Keycloak), l'émetteur (`http://localhost:8180/realms/gmao`) et l'expiration. Les rôles sont contrôlés par chaque service, qui revérifie le jeton.
-- Ouverts sans jeton : `/actuator/health`, `/actuator/info`, et l'ouverture du WebSocket `/ws/notifications` (le navigateur ne peut pas y joindre d'en-tête : le jeton est envoyé dans la trame STOMP `CONNECT` et vérifié par `notification-service`).
+- Ouverts sans jeton : la documentation des API, `/actuator/health`, `/actuator/info`, et l'ouverture du WebSocket `/ws/notifications` (le navigateur ne peut pas y joindre d'en-tête : le jeton est envoyé dans la trame STOMP `CONNECT` et vérifié par `notification-service`).
 - CORS : seule l'origine `http://localhost:4200` est autorisée (méthodes GET, POST, PUT, PATCH, DELETE ; en-têtes `Authorization` et `Content-Type`).
 
 ## Tester avec un jeton

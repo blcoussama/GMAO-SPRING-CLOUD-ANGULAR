@@ -46,7 +46,7 @@ OpenFeign, délai de 2 s, 3 essais, puis disjoncteur Resilience4j. Le jeton de l
 | --- | --- | --- |
 | Equipement | Criticité au signalement | Priorité 2 |
 | Equipement | Pièces proposées | Aucune proposition (`disponible = false`) |
-| Stock | Réservation des pièces | Réponse 202 ; demande renvoyée toutes les 5 minutes avec le même identifiant |
+| Stock | Réservation des pièces | Réponse 202 ; demande renvoyée chaque minute avec le même identifiant |
 | Keycloak | Liste des techniciens, gardée 5 minutes | Erreur 503 `SERVICE_INDISPONIBLE` |
 
 ## Événements Kafka
