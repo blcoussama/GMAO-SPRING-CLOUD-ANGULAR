@@ -4,5 +4,7 @@ package ma.gmao.equipement.entity;
 public enum ActionEquipement {
     CREATION,
     MODIFICATION,
-    ARCHIVAGE
+    ARCHIVAGE,
+    AJOUT_PIECE,
+    RETRAIT_PIECE
 }

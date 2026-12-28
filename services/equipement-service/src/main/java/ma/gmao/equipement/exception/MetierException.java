@@ -33,6 +33,16 @@ public class MetierException extends RuntimeException {
         return new MetierException(HttpStatus.CONFLICT, "EQUIPEMENT_ARCHIVE", "L'équipement est déjà archivé.");
     }
 
+    public static MetierException pieceDejaDansNomenclature(Long pieceId) {
+        return new MetierException(HttpStatus.CONFLICT, "PIECE_DEJA_DANS_NOMENCLATURE",
+                "La pièce " + pieceId + " est déjà dans la nomenclature de cet équipement.");
+    }
+
+    public static MetierException ligneNomenclatureIntrouvable(Long id) {
+        return new MetierException(HttpStatus.NOT_FOUND, "LIGNE_NOMENCLATURE_INTROUVABLE",
+                "Aucune ligne de la nomenclature de cet équipement ne porte l'identifiant " + id + ".");
+    }
+
     public HttpStatus getStatut() {
         return statut;
     }
