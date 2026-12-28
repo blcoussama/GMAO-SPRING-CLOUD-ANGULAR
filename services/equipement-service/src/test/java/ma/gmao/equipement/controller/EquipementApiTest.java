@@ -1,9 +1,9 @@
 package ma.gmao.equipement.controller;
 
+import static ma.gmao.equipement.controller.Jetons.role;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,9 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
-import java.util.Map;
 
-import ma.gmao.equipement.config.RolesKeycloakConverter;
 import ma.gmao.equipement.entity.ActionEquipement;
 import ma.gmao.equipement.entity.Atelier;
 import ma.gmao.equipement.entity.Equipement;
@@ -31,7 +29,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 /** API complètes, du contrôleur à la base H2 ; chaque test est annulé à la fin (transaction). */
@@ -158,6 +155,14 @@ class EquipementApiTest {
     }
 
     @Test
+    void creation_quandCriticiteDecimale_estRefuseeEtNonArrondie() throws Exception {
+        mvc.perform(post("/api/equipements").with(role("ADMIN")).contentType(MediaType.APPLICATION_JSON)
+                        .content(corps("P-300", atelier.getId(), 1).replace("\"criticite\": 1", "\"criticite\": 1.5")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ECHOUEE"));
+    }
+
+    @Test
     void creation_quandChampsManquantsOuJsonIllisible_renvoie400() throws Exception {
         mvc.perform(post("/api/equipements").with(role("ADMIN")).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
@@ -218,13 +223,6 @@ class EquipementApiTest {
         mvc.perform(get("/api/inconnu").with(role("TECHNICIEN")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("REQUETE_INVALIDE"));
-    }
-
-    /** Jeton simulé, avec les rôles là où Keycloak les place. */
-    private static RequestPostProcessor role(String role) {
-        return jwt()
-                .jwt(jeton -> jeton.subject("sub-" + role).claim("realm_access", Map.of("roles", List.of(role))))
-                .authorities(new RolesKeycloakConverter());
     }
 
     private static String corps(String code, Long atelierId, int criticite) {

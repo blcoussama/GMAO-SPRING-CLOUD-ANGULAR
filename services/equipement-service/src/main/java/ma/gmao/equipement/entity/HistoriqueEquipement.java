@@ -33,6 +33,11 @@ public class HistoriqueEquipement {
 
     private Instant dateAction;
 
+    /** Pièce ajoutée à la nomenclature ou retirée ; vide pour les autres actions. */
+    private Long pieceId;
+
+    private Integer quantiteMontee;
+
     protected HistoriqueEquipement() {
         // Exigé par JPA
     }
@@ -43,6 +48,14 @@ public class HistoriqueEquipement {
         this.action = action;
         this.utilisateurId = utilisateurId;
         this.dateAction = dateAction;
+    }
+
+    /** Trace de l'ajout ou du retrait d'une pièce de la nomenclature. */
+    public HistoriqueEquipement(LigneNomenclature ligne, ActionEquipement action, String utilisateurId,
+                                Instant dateAction) {
+        this(ligne.getEquipement(), action, utilisateurId, dateAction);
+        this.pieceId = ligne.getPieceId();
+        this.quantiteMontee = ligne.getQuantiteMontee();
     }
 
     public Long getId() {
@@ -63,5 +76,13 @@ public class HistoriqueEquipement {
 
     public Instant getDateAction() {
         return dateAction;
+    }
+
+    public Long getPieceId() {
+        return pieceId;
+    }
+
+    public Integer getQuantiteMontee() {
+        return quantiteMontee;
     }
 }
