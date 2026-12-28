@@ -9,3 +9,4 @@ eureka:
   server:
     # Avec peu d'instances, l'auto-préservation garderait affichés des services arrêtés
     enable-self-preservation: false
+    response-cache-update-interval-ms: 5000

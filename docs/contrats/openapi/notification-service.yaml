@@ -11,7 +11,7 @@ info:
     - Entrée : file RabbitMQ `notification.queue` (voir le schéma `evenements/notifications.json`). Une notification par destinataire ;
       urgente → e-mail en plus (SMTP Gmail, NT-03).
 
-    **WebSocket** (`/ws/notifications`, STOMP, NT-02), passe par la Gateway (route à prévoir en plus de `/api/**`) :
+    **WebSocket** (`/ws/notifications`, STOMP, NT-02), passe par la Gateway :
     - le navigateur ne peut pas ajouter d'en-tête `Authorization` : le jeton est envoyé dans la trame STOMP `CONNECT`
       (en-tête natif `Authorization: Bearer <jeton>`), vérifié par un intercepteur ;
     - abonnement : `/user/queue/notifications` ; chaque message est un `NotificationDto` ;

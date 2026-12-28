@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API de la GMAO</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/webjars/swagger-ui/swagger-ui.css" />
+  </head>
+  <body style="margin: 0">
+    <div id="swagger-ui"></div>
+    <script src="/webjars/swagger-ui/swagger-ui-bundle.js"></script>
+    <script src="/webjars/swagger-ui/swagger-ui-standalone-preset.js"></script>
+    <script>
+      const services = ['Equipement', 'Maintenance', 'Stock', 'Achat', 'Batch', 'Analytics', 'Notification'];
+      window.ui = SwaggerUIBundle({
+        dom_id: '#swagger-ui',
+        urls: services.map((nom) => ({ name: nom, url: `/contrats/${nom.toLowerCase()}-service.yaml` })),
+        deepLinking: true,
+        docExpansion: 'none',
+        // Aucun contrat n'est envoyé au validateur en ligne de Swagger
+        validatorUrl: null,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        layout: 'StandaloneLayout',
+      });
+    </script>
+  </body>
+</html>

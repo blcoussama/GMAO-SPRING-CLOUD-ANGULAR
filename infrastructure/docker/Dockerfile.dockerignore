@@ -5,6 +5,7 @@
 !.mvn
 !services
 !infrastructure
+!docs/contrats/openapi
 **/target
 **/*.md
 **/.env*

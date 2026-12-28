@@ -9,6 +9,9 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            # Un service qui ne répond pas à la connexion en 2 s est injoignable (503)
+            connect-timeout: 2000
           # Contrôle d'origine propre aux WebSocket, en plus de CORS : fermé par défaut
           websocket:
             allowed-origins: ${gmao.cors.allowed-origins}

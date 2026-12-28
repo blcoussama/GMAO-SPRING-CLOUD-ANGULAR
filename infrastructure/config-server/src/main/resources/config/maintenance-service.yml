@@ -39,7 +39,7 @@ gmao:
     admin-url: http://${gmao.hosts.keycloak}:8180/admin/realms/gmao
   relance-demandes:
     # Demandes de pièces en attente d'envoi au Stock Service
-    intervalle: PT5M
+    intervalle: PT1M
   rappel-attente:
     # OT en attente de pièce : contrôle toutes les heures
     cron: "0 0 * * * *"

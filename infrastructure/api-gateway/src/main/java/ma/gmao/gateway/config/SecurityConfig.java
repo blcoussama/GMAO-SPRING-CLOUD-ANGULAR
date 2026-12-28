@@ -6,6 +6,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
@@ -34,6 +35,9 @@ public class SecurityConfig {
                         // Le navigateur ne peut pas joindre de jeton à l'ouverture du WebSocket :
                         // notification-service le vérifie dans la trame STOMP CONNECT
                         .pathMatchers("/ws/notifications/**").permitAll()
+                        // Documentation des API (Swagger UI et contrats) : lisible sans compte, aucune donnée
+                        .pathMatchers(HttpMethod.GET, "/swagger-ui.html", "/contrats/**", "/webjars/swagger-ui/**")
+                        .permitAll()
                         .anyExchange().authenticated())
                 // Jeton absent ou invalide → 401 ; réglages lus dans Config Server (issuer-uri, jwk-set-uri)
                 .oauth2ResourceServer(serveur -> serveur.jwt(Customizer.withDefaults()))
